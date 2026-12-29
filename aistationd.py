@@ -500,20 +500,17 @@ def main():
     def card_watch():
         """M19: someone sits down (keyboard / mouse after an idle spell) while this machine works for another one:
         open the working-mode card in their session, once per busy spell."""
-        shown, card = False, None
+        spell, card = idlewatch.CardSpell(), None
         while watch is not None:
             time.sleep(3)
             try:
                 theirs = [j for j in node.work({}, "")["jobs"] if not j["from_here"]]
-                if not theirs:
-                    shown = False
-                    continue
-                if shown or (card and card.poll() is None) or watch.present() is not True:
+                if not spell.step(bool(theirs), watch.present()) or (card and card.poll() is None):
                     continue
                 env = watch.session_env()
                 if env is None:
+                    spell.shown = False                  # no desktop to show it on: try again next round
                     continue
-                shown = True
                 card = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve().parent / "aistation.py"),
                                          "--working"], env=env, start_new_session=True,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -159,6 +159,28 @@ class Connection:
             pass
 
 
+class CardSpell:
+    """When the working-mode card opens: someone comes BACK while another machine's work runs here, i.e. input
+    after this machine was idle during that work (a machine woken for work starts idle). Someone already at it when
+    the work arrives isn't interrupted until they step away and return. Once per busy spell."""
+
+    def __init__(self):
+        self.away = self.shown = False
+
+    def step(self, busy, present):
+        """busy: other machines' jobs run here; present: IdleWatch.present(). True = open the card now."""
+        if not busy:
+            self.away = self.shown = False          # the spell is over: the next one starts fresh
+            return False
+        if present is False:
+            self.away = True
+            return False
+        if present is True and self.away and not self.shown:
+            self.shown = True
+            return True
+        return False
+
+
 class IdleWatch:
     """Keeps a connection to the session's compositor (reconnects every `retry` s). State:
     - known: False until the first "idled" (a new notification starts out "not idle" whatever the person does);

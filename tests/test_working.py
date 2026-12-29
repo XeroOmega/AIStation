@@ -82,6 +82,24 @@ class Durations(unittest.TestCase):
         self.assertIsNone(jobs.eta_seconds(0, 5, None))
 
 
+class Spell(unittest.TestCase):
+    def test_only_someone_coming_back_during_the_work(self):
+        from aistation.idlewatch import CardSpell
+        c = CardSpell()
+        self.assertFalse(c.step(True, True))       # at the machine when the work came: not interrupted
+        self.assertFalse(c.step(True, True))
+        self.assertFalse(c.step(True, False))      # stepped away during the work ...
+        self.assertTrue(c.step(True, True))        # ... and came back: the card
+        self.assertFalse(c.step(True, False))
+        self.assertFalse(c.step(True, True))       # once per busy spell
+        self.assertFalse(c.step(False, True))      # the work ended
+        self.assertFalse(c.step(True, True))       # new work while they're there: still not interrupted
+        c2 = CardSpell()
+        self.assertFalse(c2.step(True, False))     # woken for work: idle from the start
+        self.assertFalse(c2.step(True, None))      # no compositor answer: nothing changes
+        self.assertTrue(c2.step(True, True))
+
+
 class Words(unittest.TestCase):
     def test_card_lines(self):
         from aistation.ui import working   # needs gi; the app's machines have it
