@@ -610,6 +610,7 @@ class Jobs:
         stalled = threading.Event()
         quit_dog = threading.Event()
         typical = typical_duration(job["type"], self.base / "durations.json")
+        first = None                               # (time, %) of the first progress line: loading isn't sampling
         if typical:                                # an ETA before the first progress line (model loading)
             self._update(jid, eta_s=eta_seconds(0, 0, typical))
 
@@ -633,8 +634,16 @@ class Jobs:
                 pct = jt.progress(line.strip(), job["params"]) if jt.progress_params else jt.progress(line.strip())
                 if pct is not None and pct != last and 0 <= pct <= 100:
                     last = pct
-                    took = time.monotonic() - t_start
-                    eta = eta_seconds(pct, took, typical)                           # for the working-mode card
+                    now = time.monotonic()
+                    if first is None or pct < first[1]:      # first line, or a new pass started over
+                        first = (now, pct)
+                    done, took = pct - first[1], now - first[0]
+                    if done > 0:                             # the rate since sampling began (not the model load)
+                        eta = round(took * (100 - pct) / done)
+                    elif typical:
+                        eta = eta_seconds(0, now - t_start, typical)
+                    else:
+                        eta = None
                     self._update(jid, progress=pct, eta_s=eta)
             rc = p.wait()
         finally:
