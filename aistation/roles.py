@@ -20,7 +20,7 @@ HUB_CAPS = {"gpu": 0, "cpu": 0}              # the server has other tasks: no AI
 TOOLS = {
     "ollama": (["ollama"], []),
     "sd-cli": (["sd-cli", "sd"], ["~/stable-diffusion.cpp/build/bin/sd-cli", "~/stable-diffusion.cpp/build/bin/sd",
-                                  "~/Apps/stable-diffusion.cpp/build/bin/sd-cli"]),
+                                  "~/Apps/stable-diffusion.cpp/build/bin/sd-cli", "~/Apps/sd.cpp/sd-cli"]),
     "whisper-cli": (["whisper-cli"], ["~/whisper.cpp/build/bin/whisper-cli", "~/Apps/whisper.cpp/build/bin/whisper-cli"]),
     "ffmpeg": (["ffmpeg"], []),
     # DeepFilterNet voice cleanup: the Rust binary (CPU, no PyTorch) first, else the Python one in its own venv

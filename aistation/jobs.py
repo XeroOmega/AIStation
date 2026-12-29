@@ -38,15 +38,19 @@ class JobType:
     """slot: 'gpu' | 'cpu'. tool: needed program (roles.tools() name) or None. build(params, out_dir, tools) ->
     argv. check(params) -> cleaned params or raises ValueError. progress(line) -> 0..100 or None."""
 
-    def __init__(self, name, slot, tool, check, build, progress=None, vram_mib=0, inputs=None, stall_s=1800):
+    def __init__(self, name, slot, tool, check, build, progress=None, vram_mib=0, inputs=None, stall_s=1800,
+                 ready=None):
         """vram_mib: free VRAM the job needs to start (the hub checks it; a game may be using the GPU).
         inputs: {key: max bytes} of the files it takes; build() finds their paths in params["_inputs"][key].
-        stall_s: a running job that prints nothing for this long is stopped and fails as "stalled"."""
+        stall_s: a running job that prints nothing for this long is stopped and fails as "stalled".
+        ready(): None, or why THIS machine can't run it (e.g. a model file missing). Only the machine that runs the
+        job calls it: check() also runs on the hub and on the asking machine, which don't have the files."""
         self.name, self.slot, self.tool, self.check, self.build = name, slot, tool, check, build
         self.progress = progress or (lambda line: None)
         self.vram_mib = vram_mib
         self.inputs = inputs or {}
         self.stall_s = stall_s
+        self.ready = ready
 
 
 _SELFTEST = r"""
@@ -133,6 +137,72 @@ def _build_take(p, out, tools):
     return argv + ["--", p["_inputs"]["audio"]]
 
 
+# ---------- image (M10): stable-diffusion.cpp's sd-cli + Z-Image-Turbo (setup/image-tools.sh) ----------
+IMAGE_FILES = {"diffusion": "z_image_turbo-Q8_0.gguf", "llm": "Qwen3-4B-Instruct-2507-Q8_0.gguf",
+               "vae": "ae.safetensors"}
+_SIZES = range(256, 1537, 64)
+_SD_PROGRESS = re.compile(r"\|\s*(\d+)/(\d+) - ")          # "  |=====>     |  3/8 - 1.23s/it" (sd-cli's bar)
+
+
+def image_models():
+    """Folder of the image model files: the "image_models" setting, else ~/Apps/sd.cpp/models."""
+    given = roles.setting("image_models")
+    return pathlib.Path(os.path.expanduser(given if isinstance(given, str) and given else "~/Apps/sd.cpp/models"))
+
+
+def _check_image(p):
+    prompt = p.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 4000:
+        raise ValueError("an image needs a prompt (what to draw, up to 4000 characters)")
+    out = {"prompt": prompt.strip()}
+    for k, default in (("width", 1024), ("height", 1024)):
+        v = p.get(k, default)
+        if not isinstance(v, int) or isinstance(v, bool) or v not in _SIZES:
+            raise ValueError(f"{k} must be 256 to 1536 in steps of 64 (e.g. 1024)")
+        out[k] = v
+    steps = p.get("steps", 8)
+    if not isinstance(steps, int) or isinstance(steps, bool) or not 1 <= steps <= 30:
+        raise ValueError("steps must be 1 to 30 (Z-Image-Turbo: 8)")
+    count = p.get("count", 1)
+    if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 4:
+        raise ValueError("count must be 1 to 4 images")
+    seed = p.get("seed")
+    if seed is None:
+        seed = secrets.randbelow(2 ** 31)              # chosen here, so the job says which seed made the picture
+    if not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed < 2 ** 31:
+        raise ValueError("seed must be a whole number from 0 to 2147483647")
+    out.update(steps=steps, count=count, seed=seed)
+    return out
+
+
+def _image_ready():
+    missing = [n for n in IMAGE_FILES.values() if not (image_models() / n).is_file()]
+    if missing:
+        return (f"the image model isn't installed on this machine ({', '.join(missing)} missing in "
+                f"{image_models()}): run setup/image-tools.sh there")
+    return None
+
+
+def _build_image(p, out, tools):
+    m = image_models()
+    prompt = pathlib.Path(out).parent / "prompt.txt"         # the prompt never goes on a command line
+    prompt.write_text(p["prompt"])
+    return [tools["sd-cli"], "--diffusion-model", str(m / IMAGE_FILES["diffusion"]), "--llm", str(m / IMAGE_FILES["llm"]),
+            "--vae", str(m / IMAGE_FILES["vae"]), "--prompt-file", str(prompt), "--cfg-scale", "1.0",
+            "--steps", str(p["steps"]), "-W", str(p["width"]), "-H", str(p["height"]), "-s", str(p["seed"]),
+            "-b", str(p["count"]), "--offload-to-cpu", "-o", str(pathlib.Path(out) / f"image-{p['seed']}-%d.png")]
+
+
+def _progress_image(line):
+    """sd-cli draws a bar per pass; the job's progress is the sampling bar's step (the text encoder and the VAE are
+    quick). A batch of n images: each one's bar counts as 1/n."""
+    m = _SD_PROGRESS.search(line)
+    if not m:
+        return None
+    i, n = int(m.group(1)), int(m.group(2))
+    return int(100 * i / n) if n else None
+
+
 def _check_checksum(p):
     return {}
 
@@ -148,6 +218,10 @@ TYPES = {
                         _progress_pct, inputs={"file": 20 * 10 ** 9}),
     # M12: a voice take -> cleaned take-clean.wav + an ACX report (ffmpeg only, no AI). The raw take is kept.
     "take": JobType("take", "light", "ffmpeg", _check_take, _build_take, _progress_pct, inputs={"audio": 8 * 10 ** 9}),
+    # M10: a picture from a prompt (Z-Image-Turbo, 8 steps). vram_mib: a first guess (weights wait in RAM,
+    # --offload-to-cpu): measure on the real card and correct it. Loading 11 GB of weights can be quiet a while.
+    "image": JobType("image", "gpu", "sd-cli", _check_image, _build_image, _progress_image, vram_mib=6000,
+                     stall_s=900, ready=_image_ready),
 }
 
 
@@ -263,6 +337,9 @@ class Jobs:
             raise PermissionError(f"this machine runs no AI on its {slot.upper()} (caps 0)")
         if jt.tool and not roles.tools().get(jt.tool):
             raise LookupError(f"{jt.tool} isn't installed on this machine")
+        why = jt.ready() if jt.ready else None             # what only the machine doing it can check
+        if why:
+            raise LookupError(why)
         jid = "job_" + secrets.token_hex(8)
         d = self.base / jid
         (d / "out").mkdir(parents=True)

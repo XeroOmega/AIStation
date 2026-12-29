@@ -1,7 +1,6 @@
 # AIStation
 
 A GTK4 / libadwaita app to download, make, test and swap the local AI helpers without a shell or an AI doing it.
-It was called Helper Manager until 2026-12-27.
 
 It manages the helpers of one workspace: `aistationd.py --workspace DIR` (default: AIStation's own folder).
 
@@ -253,6 +252,20 @@ one-model-per-slot cap holds even for requests that don't go through aistationd.
 LAN can use (or delete) that machine's models, which is fine for a private home LAN only. Restarting Ollama unloads
 its models: don't run it while a helper works. The Nodes tab shows "reachable on the LAN" once it's on.
 
+## Job types
+
+Each job is one fixed, checked program call; the hub sends it to a machine with the right role and the tools.
+
+| Type | Role | Slot | What it does | Set up on that machine |
+|---|---|---|---|---|
+| `image` | image | GPU | A picture from a prompt: Z-Image-Turbo (Apache-2.0) through stable-diffusion.cpp's `sd-cli`, 8 steps, 256-1536 px, 1-4 images, a seed you can reuse | `setup/image-tools.sh` (about 12 GB; NVIDIA GPU) |
+| `take` | voice | light | A voice take cleaned up, ACX-checked, and compared with its script | `setup/voice-tools.sh` |
+| `checksum`, `selftest` | any | light / CPU | Checks the path between machines | nothing |
+
+```
+python3 aistationd.py --ask image --params '{"prompt": "a lighthouse at dusk, oil painting", "width": 1344, "height": 768}'
+```
+
 ## Power
 
 **Staying awake.** aistationd blocks sleep (a `systemd-inhibit` sleep + idle block, "AIStation") while any model is
@@ -301,7 +314,7 @@ Waking from suspend works best; from fully off (S5) it depends on the board.
 | M17 | Profiles with a PIN, synced through the hub | done |
 | M18-M19 | Work mode: sleep again after work; a working-mode screen when someone comes back | in progress |
 | M16 | Updates: tagged GitHub releases through the hub, installed when idle; Settings + Uninstall | done |
-| M10 | Images job | planned |
+| M10 | Images job (Z-Image-Turbo on stable-diffusion.cpp) | built; first real run next |
 
 Decisions:
 - **Private LAN only.** Using a model on another machine = that machine's Ollama listens on its LAN address.

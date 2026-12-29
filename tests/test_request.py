@@ -22,10 +22,7 @@ class Request(unittest.TestCase):
     def test_guess_only_known_types(self):
         self.assertEqual(request.guess_type("please test the system"), "selftest")
         self.assertIsNone(request.guess_type("what's for dinner"))
-        self.assertIsNone(request.guess_type("draw a red fox"))       # no image type on this AIStation yet
-        jobs.TYPES["image"] = jobs.TYPES["selftest"]
-        self.addCleanup(jobs.TYPES.pop, "image")
-        self.assertEqual(request.guess_type("Draw a red fox"), "image")
+        self.assertEqual(request.guess_type("Draw a red fox"), "image")             # M10: a real type now
         self.assertIsNone(request.guess_type("make a short video clip of a fox"))   # "short" isn't "art"; no video type
         self.assertEqual(request.guess_type("a picture, please!"), "image")
 
