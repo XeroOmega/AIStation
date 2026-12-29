@@ -29,7 +29,8 @@ ID_RE = re.compile(r"^hub_[0-9a-f]{16}$")
 FINAL = ("done", "failed", "cancelled", "lost")
 # which role a machine needs for each job type (None: any machine that runs AI)
 JOB_ROLE = {"selftest": None, "checksum": None, "image": "image", "video": "video", "transcribe": "voice",
-            "take": "voice", "story": "story", "story-draft": "story", "story-review": "story"}
+            "take": "voice", "story-writer": "story", "story-draft": "story",
+            "story-review": "story"}
 WAKE_LEASE_MIN = 10              # after a wake: holds the machine up until its job starts (M18 "ai-wake")
 
 
@@ -82,7 +83,10 @@ def judge(node, info, jtype, params):
     if slot == "gpu" and need_mib and g and g.get("total_mib"):
         free = g["total_mib"] - g["used_mib"]
         if free < need_mib:
-            return None, f"{name} has only {_gib(free)} VRAM free, the job needs {_gib(need_mib)} (a game or model?)"
+            si = info.get("stand_in") or {}
+            why = (f"standing in for {si['for']}: counted as its {_gib(si['vram_mib'])}" if si.get("vram_mib")
+                   else "a game or model?")
+            return None, f"{name} has only {_gib(free)} VRAM free, the job needs {_gib(need_mib)} ({why})"
     busy = jf.get("busy") or {}
     held = (info.get("loaded") or {}).get(slot) or {}
     if busy.get(slot):
@@ -182,6 +186,27 @@ class Router:
         if best is None:
             raise LookupError("no machine can do this now: " + "; ".join(why_not or ["no machines known"]))
         return best[1], best[2], best[3]
+
+    def survey(self, types=None):
+        """Which machine could take each job type right now, asking every machine once (nothing is sent or woken):
+        {type: {"ok": bool, "best": why for the best machine | None, "why_not": [every other reason]}}."""
+        infos = []
+        for n in self.nodes_fn():
+            try:
+                infos.append((n, self.client_fn(n).info()))
+            except NodeError:
+                infos.append((n, None))
+        out = {}
+        for jtype in types or sorted(jobs_mod.TYPES):
+            best, why_not = None, []
+            for n, info in infos:
+                rank, why = judge(n, info, jtype, {})
+                if rank is None:
+                    why_not.append(why)
+                elif best is None or rank < best[0]:
+                    best = (rank, why)
+            out[jtype] = {"ok": best is not None, "best": best[1] if best else None, "why_not": why_not}
+        return out
 
     def ask(self, jtype, params=None, dest=None, who="", inputs=None, move=False):
         """Records a request and starts it in the background. Returns the hub job (or raises ValueError /

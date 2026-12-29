@@ -49,6 +49,16 @@ class ApiError(Exception):
         self.code = code
 
 
+def _gpu_seen(g):
+    """{used_mib, total_mib} as the hub should judge it: while standing in for a smaller machine, its VRAM total
+    (so a job that wouldn't fit there isn't sent here either)."""
+    if not g:
+        return None
+    s = roles.stand_in()
+    total = min(g[1], s["vram_mib"]) if s and s.get("vram_mib") else g[1]
+    return {"used_mib": g[0], "total_mib": total, **({"real_total_mib": g[1]} if total != g[1] else {})}
+
+
 def _ram():
     out = {}
     try:
@@ -199,6 +209,12 @@ class Node:
             raise ApiError(409, str(e))
         except OSError as e:
             raise ApiError(507, str(e))
+
+    def hub_can(self, body, who):
+        types = body.get("types")
+        if types is not None and not (isinstance(types, list) and all(isinstance(t, str) for t in types)):
+            raise ApiError(400, "types must be a list of job type names")
+        return {"types": self._hub().survey(types)}
 
     def hub_list(self, body, who):
         lim = body.get("limit", 50)
@@ -379,7 +395,7 @@ class Node:
         from . import __version__
         return {"aistation": VERSION, "version": __version__, "host": socket.gethostname(), "ip": ip,
                 "iface": lan.iface_info(iface) if iface else None,
-                "gpu": {"used_mib": g[0], "total_mib": g[1]} if g else None, "ram": _ram(),
+                "gpu": _gpu_seen(g), "ram": _ram(),
                 "cpus": os.cpu_count(), **roles.summary(), "ollama": up, "ollama_on_lan": on_lan,
                 "ollama_ports": {t: int(h.rsplit(":", 1)[1]) for t, h in self.hosts.items()},
                 "loaded": self.loaded(), "power": self.power.check(),
@@ -458,6 +474,7 @@ def make_server(bind, port, secret, node=None, allow=lan.is_lan):
               ("POST", "/v1/jobs/file"): node.job_file,
               ("POST", "/v1/hub/ask"): node.hub_ask,
               ("POST", "/v1/hub/list"): node.hub_list,
+              ("POST", "/v1/hub/can"): node.hub_can,
               ("POST", "/v1/hub/get"): node.hub_get,
               ("POST", "/v1/hub/cancel"): node.hub_cancel,
               ("POST", "/v1/hub/file"): node.hub_file,

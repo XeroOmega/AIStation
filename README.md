@@ -291,13 +291,28 @@ Each job is one fixed, checked program call; the hub sends it to a machine with 
 | Type | Role | Slot | What it does | Set up on that machine |
 |---|---|---|---|---|
 | `image` | image | GPU | A picture from a prompt: Z-Image-Turbo (Apache-2.0) through stable-diffusion.cpp's `sd-cli`, 8 steps, 256-1536 px, 1-4 images, a seed you can reuse | `setup/image-tools.sh` (about 12 GB; NVIDIA GPU) |
-| `story`, `story-draft`, `story-review` | story | GPU | A story from a prompt (`words`, default 1500); a premise + characters + scene outline + opening scene; a review of a text you give (`--input text=FILE`, optional notes as the prompt). The model is the machine's own choice; it's unloaded when the job ends | an Ollama model installed there (e.g. one with a long context), then `python3 aistationd.py --story-model NAME` and the story role |
+| `story-writer`, `story-draft`, `story-review` | story | GPU | A story from a prompt (`words`, default 1500); a premise + characters + scene outline + opening scene; a review of a text you give (`--input text=FILE`, optional notes as the prompt). The model is the machine's own choice; it's unloaded when the job ends | an Ollama model installed there (e.g. one with a long context), then `python3 aistationd.py --story-model NAME` and the story role |
+| `transcribe` | voice | CPU | Speech to text from any audio or video file (`--input audio=FILE`): `transcript.txt`, `.srt` and `.vtt`; `language` "en" (default), "auto" or a code like "de" (needs a multilingual whisper model) | `setup/voice-tools.sh` (whisper.cpp + a model) |
 | `take` | voice | light | A voice take cleaned up, ACX-checked, and compared with its script | `setup/voice-tools.sh` |
 | `checksum`, `selftest` | any | light / CPU | Checks the path between machines | nothing |
 
+**Jobs as tools for every model.** OpenCode starts AIStation's tool server (`aistationd.py --mcp`; the daemon adds
+the `mcp.servers.aistation` entry to `opencode.json`, next to the model provider, and uninstalling removes both).
+It has two fixed tools: `aistation_job_types` (every type, what it takes, and which machine could run it right
+now or exactly why none can) and `aistation_ask_job` (one job; the result lands in the project). Skills tell a
+model when to use them: `aistation`, `aistation-image`, `aistation-story`, `aistation-transcribe`,
+`aistation-voice` (`--kit` writes them to `~/.config/opencode/skills/`). A model can send only files from inside
+its project, and only fixed job types; the hub still picks the machine.
+
+**Workers per role** (written by `--kit` into each project): code: `helper` (GPU) and `helper-ram` (CPU);
+story: `story-writer` (writes only into `stories/`, on the story machine's model through AIStation's model
+address); automation: `novice` (the beginner helper). Every worker may use the AIStation tools and skills; none
+gets a shell.
+
 ```
 python3 aistationd.py --ask image --params '{"prompt": "a lighthouse at dusk, oil painting", "width": 1344, "height": 768}'
-python3 aistationd.py --ask story --params '{"prompt": "a fox who keeps a lighthouse", "words": 1200}'
+python3 aistationd.py --ask story-writer --params '{"prompt": "a fox who keeps a lighthouse", "words": 1200}'
+python3 aistationd.py --ask transcribe --input audio=interview.mp3
 python3 aistationd.py --ask story-review --input text=chapter1.md --params '{"prompt": "is the pacing right?"}'
 ```
 
@@ -331,6 +346,12 @@ machine to be woken:
 4. `sudo loginctl enable-linger $USER` (install.sh does it), so aistationd answers after a wake with nobody logged in.
 
 Waking from suspend works best; from fully off (S5) it depends on the board.
+
+**Standing in for another machine.** New setups are tried on one machine first, within the TARGET's limits:
+`python3 aistationd.py --stand-in pc3 --limits cpus=12,vram_mib=12288,ram_gb=32` (plus that machine's roles with
+`--roles`). Jobs then use at most that many CPUs, the hub counts this machine's VRAM as the target's, and every
+GPU job measures the VRAM it used and says when it would be too big there ("it used 14.2 GB of VRAM here; pc3 has
+12 GB ..."). RAM is only reported, not enforced. `--stand-in ""` ends it.
 
 **Someone comes back while it works for another machine.** If a person was away (no keyboard or mouse for 2
 minutes) while another machine's job ran here, and then touches it, a full-screen card opens: "This machine is

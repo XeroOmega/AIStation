@@ -107,7 +107,31 @@ def set_roles(names):
     return cfg["roles"]
 
 
+def stand_in():
+    """This machine doing another one's jobs for now, within THAT machine's limits (the commander: every first setup
+    happens here, "within the constraints of the target machine"): {"for": name, "cpus": n, "vram_mib": n,
+    "ram_gb": n} or None. cpus and VRAM are applied (threads, the hub's VRAM check, a measured too-big note); RAM
+    is only reported (not enforced)."""
+    s = _config().get("stand_in")
+    if not isinstance(s, dict) or not isinstance(s.get("for"), str) or not s["for"]:
+        return None
+    out = {"for": s["for"]}
+    for k in ("cpus", "vram_mib", "ram_gb"):
+        v = s.get(k)
+        if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+            out[k] = v
+    return out
+
+
+def cpus():
+    """CPUs a job may count on here: the real ones, or fewer while standing in for a smaller machine."""
+    n = os.cpu_count() or 1
+    s = stand_in()
+    return min(n, s["cpus"]) if s and s.get("cpus") else n
+
+
 def summary():
     """What /v1/info reports: roles, caps, and which tools are present (names only, not paths)."""
     t = tools()
-    return {"roles": roles(), "caps": caps(), "tools": sorted(k for k, v in t.items() if v)}
+    return {"roles": roles(), "caps": caps(), "tools": sorted(k for k, v in t.items() if v), "stand_in": stand_in(),
+            "story_model": setting("story_model") if "story" in roles() else None}

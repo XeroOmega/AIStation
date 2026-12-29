@@ -160,6 +160,9 @@ class NodeClient:
         return self.download(None, {k: offer[k] for k in ("name", "size", "sha256")}, folder, timeout=120,
                              endpoint="/v1/update/file")
 
+    def hub_can(self, types=None):
+        return self._call("POST", "/v1/hub/can", {"types": types} if types else {}, timeout=60)["types"]
+
     def chat_stream(self, body):
         """POST /v1/chat, signed: the open reply (read it as it comes; use it in a `with`). ChatError if refused."""
         from .lanmodels import ChatError, WAIT_MAX_S

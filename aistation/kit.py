@@ -77,8 +77,30 @@ def _edit_perms(project, dirs, agent):
     return "\n".join(out)
 
 
+SKILLS = ("aistation", "aistation-image", "aistation-story", "aistation-transcribe", "aistation-voice")
+
+
+def find_story_model(machine_roles, machine, peers=None, info_fn=None):
+    """The model the story-writer agent uses, as OpenCode names it through AIStation's model address (M20):
+    "aistation/<machine>/<model>" of the machine with the story role (this one first, else a peer that answers),
+    or None (then no story-writer agent: nothing could run it)."""
+    if "story" in machine_roles and roles.setting("story_model"):
+        return f"aistation/{machine}/{roles.setting('story_model')}"
+    from . import nodes
+    from .node_api import NodeClient
+    info_fn = info_fn or (lambda n: NodeClient(n["host"], n.get("port", 11500)).info())
+    for n in (nodes.load() if peers is None else peers):
+        try:
+            info = info_fn(n)
+        except Exception:
+            continue
+        if "story" in (info.get("roles") or []) and info.get("story_model"):
+            return f"aistation/{n.get('name') or info.get('host')}/{info['story_model']}"
+    return None
+
+
 def plan(project, project_name=None, edit_dirs=(), machine=None, machine_roles=None, gpu_model=None,
-         cpu_model=None, global_agents=GLOBAL_AGENTS):
+         cpu_model=None, global_agents=GLOBAL_AGENTS, story_model=None):
     """[(path, text)] the kit would write for this project on this machine.
     No helpers on a hub (it runs no AI); the beginner agent where the machine has the automation role.
     Models: given, else this machine's settings "gpu_model" / "cpu_model", else generic names."""
@@ -98,9 +120,10 @@ def plan(project, project_name=None, edit_dirs=(), machine=None, machine_roles=N
     if "hub" in rl:
         return out
     from .jobs import TYPES
-    skill = pathlib.Path(global_agents).parent / "skills" / "aistation" / "SKILL.md"
-    out.append((skill, _fill((KIT / "skill-aistation.md").read_text(),
-                             dict(base, aistation_dir=str(KIT.parent), types=", ".join(sorted(TYPES))))))
+    for sk in SKILLS:                         # every model may use AIStation's jobs when it needs them
+        skill = pathlib.Path(global_agents).parent / "skills" / sk / "SKILL.md"
+        out.append((skill, _fill((KIT / f"skill-{sk}.md").read_text(),
+                                 dict(base, aistation_dir=str(KIT.parent), types=", ".join(sorted(TYPES))))))
     v = dict(base, machine=base["machine"])
     out.append((project / ".ai" / "COMMON-RULES.md",
                 _managed(_fill((KIT / "COMMON-RULES.md").read_text(), dict(v, kit_version=kit_version())))))
@@ -115,8 +138,16 @@ def plan(project, project_name=None, edit_dirs=(), machine=None, machine_roles=N
             ("helper-ram", "system RAM", cpu_model, "slower, for long careful tasks; leaves the GPU free.")):
         out.append((project / ".opencode" / "agents" / f"{agent}.md",
                     _fill(helper, dict(v, agent=agent, slot_word=slot_word, model=model, speed=speed,
+                                       worker_roles=f"code ({slot_word} of {v['machine']})",
                                        edit_permissions=_edit_perms(project, edit_dirs, agent)))))
         out.append((project / ".ai" / "records" / agent / ".keep", ""))
+    sm = story_model if story_model is not None else find_story_model(rl, base["machine"])
+    if sm:                                    # the story role's worker, on the story machine's model
+        out.append((project / ".opencode" / "agents" / "story-writer.md",
+                    _fill((KIT / "story-writer.md").read_text(),
+                          dict(v, agent="story-writer", story_model=sm,
+                               edit_permissions=_edit_perms(project, ["stories"], "story-writer")))))
+        out.append((project / ".ai" / "records" / "story-writer" / ".keep", ""))
     if "automation" in rl:
         out.append((project / ".opencode" / "agents" / "novice.md",
                     _fill((KIT / "novice.md").read_text(), dict(v, gpu_model=gpu_model))))

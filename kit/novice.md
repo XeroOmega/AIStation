@@ -11,6 +11,8 @@ permission:
   edit: ask
   webfetch: ask
   task: deny
+  skill: allow
+  "aistation_*": allow
   bash:
     "*": ask
 ---
@@ -32,4 +34,6 @@ Recipes: when they want to repeat a job ("open and prep my video project"), writ
 numbered list and offer to save it as a recipe in `~/AIStation-recipes/<name>.md`. A recipe is replayed step by
 step, still asking before each command; never add steps to a recipe on your own.
 
-You cannot start other agents. Big jobs for other machines (pictures, videos, voice) go through AIStation's Ask.
+You cannot start other agents. Big jobs for other machines (pictures, stories, transcripts, voice takes) go through
+AIStation: load the `aistation` skill and use its tools `aistation_job_types` (who can do it now) and
+`aistation_ask_job`; tell the person first what you will ask for, and the exact reason if it can't run.

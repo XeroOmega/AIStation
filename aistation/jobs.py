@@ -122,6 +122,29 @@ def whisper_model():
     return str(found[0]) if found else None
 
 
+def _check_transcribe(p):
+    """{"language": "en" (default), "auto" (whisper guesses), or a 2-3 letter code like "de"}."""
+    lang = p.get("language", "en")
+    if not isinstance(lang, str) or not re.fullmatch(r"auto|[a-z]{2,3}", lang):
+        raise ValueError('language must be "auto" or a language code like "en" or "de"')
+    return {"language": lang}
+
+
+def _transcribe_ready():
+    if not roles.tools().get("ffmpeg"):
+        return "ffmpeg isn't installed on this machine (sudo apt install ffmpeg)"
+    if not whisper_model():
+        return "no whisper model on this machine: run setup/voice-tools.sh there (or set whisper_model)"
+    return None
+
+
+def _build_transcribe(p, out, tools):
+    return [sys.executable, "-I", str(_SCRIPTS / "transcribe.py"), "--ffmpeg", tools["ffmpeg"],
+            "--whisper", tools["whisper-cli"], "--model", whisper_model(), "--lang", p["language"],
+            "--cpus", str(roles.cpus()),
+            "--", p["_inputs"]["audio"]]
+
+
 def _build_take(p, out, tools):
     argv = [sys.executable, "-I", str(_SCRIPTS / "take.py"), "--ffmpeg", tools["ffmpeg"]]
     if tools.get("deep-filter"):
@@ -210,7 +233,7 @@ def _progress_image(line, params=None):
 # The model is the host's choice (it offers only what it has set up), e.g. a gpt-oss with its context baked in.
 # The job talks to this machine's own GPU Ollama (127.0.0.1) and unloads the model when done (keep_alive 0).
 STORY_MODES = {
-    "story": ("story.md", "You are a fiction writer. Write the complete story the user asks for, about {words} words, "
+    "story-writer": ("story.md", "You are a fiction writer. Write the complete story the user asks for, about {words} words, "
                           "in Markdown, starting with its title. Reply with the story only."),
     "story-draft": ("draft.md", "You are a fiction writer planning a story. From the user's idea write, in Markdown: "
                                 "a one-paragraph premise, the main characters (a line each), a scene-by-scene "
@@ -336,8 +359,11 @@ TYPES = {
     # Loading 11 GB of weights can be quiet a while.
     "image": JobType("image", "gpu", "sd-cli", _check_image, _build_image, _progress_image, vram_mib=7800,
                      stall_s=900, ready=_image_ready),
+    # M12: speech to text (whisper.cpp on the CPU): transcript.txt / .srt / .vtt from any audio or video file.
+    "transcribe": JobType("transcribe", "cpu", "whisper-cli", _check_transcribe, _build_transcribe, _progress_pct,
+                          inputs={"audio": 8 * 10 ** 9}, ready=_transcribe_ready),
     # Stories: write, plan + opening draft, review a text (the "story" role; the model: setting "story_model").
-    "story": _story_type("story"),
+    "story-writer": _story_type("story-writer"),
     "story-draft": _story_type("story-draft"),
     "story-review": _story_type("story-review"),
 }
@@ -417,6 +443,11 @@ def eta_seconds(progress, elapsed, typical):
     return None
 
 
+def _gpu_memory():
+    from . import ollama_api
+    return ollama_api.gpu_memory()
+
+
 def _now():
     return datetime.datetime.now().isoformat(timespec="seconds")
 
@@ -442,6 +473,7 @@ class Jobs:
         self.running = {}                  # slot -> (job id, Popen)
         self.cancel_wanted = set()
         self.cancel_why = {}             # job id -> the reason given with the cancel
+        self.gpu_memory = _gpu_memory     # (used, total) MiB or None; a parameter for the tests
         self.stopped = False
         self._mark_lost()
         self.workers = [threading.Thread(target=self._worker, args=(s,), daemon=True, name=f"jobs-{s}")
@@ -741,6 +773,18 @@ class Jobs:
 
         dog = threading.Thread(target=watchdog, daemon=True)
         dog.start()
+        vram = {"base": None, "peak": None}            # GPU jobs: what the job itself used (measured, every 2 s)
+
+        def sampler():
+            while not quit_dog.wait(2.0):
+                g = self.gpu_memory()
+                if g:
+                    vram["peak"] = max(vram["peak"] or 0, g[0])
+        if slot == "gpu":
+            g0 = self.gpu_memory()
+            if g0:
+                vram["base"] = vram["peak"] = g0[0]
+                threading.Thread(target=sampler, daemon=True).start()
         try:
             for line in p.stdout:
                 seen[0] = time.monotonic()
@@ -791,7 +835,17 @@ class Jobs:
                 record_duration(job["type"], time.monotonic() - t_start, self.base / "durations.json")
             except OSError as e:
                 team.log(f"jobs: couldn't record {job['type']}'s run time: {e}")
-        self._update(jid, state=st, ended=_now(), reason=why, outputs=outs, eta_s=None,
+        fit = {}
+        if vram["base"] is not None:
+            used = max(0, vram["peak"] - vram["base"])
+            fit["vram_peak_mib"] = used
+            s = roles.stand_in()
+            if s and s.get("vram_mib") and used > s["vram_mib"]:
+                fit["fit_note"] = (f"it used {used / 1024:.1f} GB of VRAM here; {s['for']} has "
+                                   f"{s['vram_mib'] / 1024:.0f} GB, so there it would run partly from RAM (slower) "
+                                   f"or not fit")
+                team.log(f"jobs: {jid} {job['type']}: {fit['fit_note']}")
+        self._update(jid, state=st, ended=_now(), reason=why, outputs=outs, eta_s=None, **fit,
                      progress=100 if st == "done" else last)
         team.log(f"jobs: {jid} {job['type']} {st}" + (f" ({why})" if why else ""))
 

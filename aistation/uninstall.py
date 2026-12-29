@@ -22,7 +22,7 @@ LABELS = {"models": "the helper models AIStation made (helper-...)",
           "system": "system changes: the suspend rule, the Ollama LAN setup, the CPU Ollama service (asks for "
                     "your password)",
           "daemon": "the background service (aistationd), the app-menu launcher, and OpenCode's \"aistation\" "
-                    "provider (every LAN model; it needs the service)",
+                    "provider and job tools (they need the service)",
           "state": "settings and data: config, secret, profiles on this machine, job results, logs"}
 HOME = pathlib.Path.home()
 UNIT = HOME / ".config/systemd/user/aistationd.service"
@@ -91,7 +91,7 @@ def remove_daemon(say, runner=_run):
     runner(["update-desktop-database", str(HOME / ".local/share/applications")], 60)
     from . import lanmodels
     if lanmodels.remove_opencode():
-        say(f"daemon: removed the \"aistation\" provider from {team.CONFIG}")
+        say(f"daemon: removed AIStation's \"aistation\" provider and job tools from {team.CONFIG}")
     say("daemon: aistationd stopped and removed")
 
 

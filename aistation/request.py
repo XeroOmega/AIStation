@@ -26,10 +26,10 @@ KEYWORDS = (("video", ("video", "clip", "animation", "animate", "movie")),
             ("transcribe", ("transcribe", "transcript", "subtitles", "speech to text", "recording")),
             ("story-review", ("review", "critique", "feedback on", "proofread")),
             ("story-draft", ("draft", "outline", "plan a story", "plot")),
-            ("story", ("story", "chapter", "write a", "poem")),
+            ("story-writer", ("story", "chapter", "write a", "poem")),
             ("selftest", ("selftest", "self-test", "test the system", "test aistation")))
 # which setting carries the words for each type
-TEXT_PARAM = {"selftest": "text", "image": "prompt", "video": "prompt", "story": "prompt", "story-draft": "prompt",
+TEXT_PARAM = {"selftest": "text", "image": "prompt", "video": "prompt", "story-writer": "prompt", "story-draft": "prompt",
               "story-review": "prompt"}
 
 
@@ -69,6 +69,18 @@ def hub_host():
 def _name(jtype, src, when):
     ext = pathlib.Path(src).suffix
     return f"{jtype}-{when}{ext}"
+
+
+def availability(types=None, client=None, router=None):
+    """{type: {ok, best, why_not}} from the hub (or, with the hub off, judged from this machine) and the notes."""
+    from . import hub as hub_mod
+    from .node_api import NodeClient
+    host, notes = hub_host(), []
+    cl = client or (NodeClient(host, lan.PORT) if host else None)
+    if cl is not None and cl.ping():
+        return cl.hub_can(types), notes
+    notes.append(f"the hub ({host or 'not set'}) doesn't answer: judged from this machine")
+    return (router or hub_mod.Router()).survey(types), notes
 
 
 def ask_and_fetch(jtype, params=None, project=".", timeout=3600, progress=lambda text: None, router=None,

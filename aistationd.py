@@ -37,6 +37,8 @@ def main():
     p.add_argument("--idle-watch", metavar="SECONDS", type=int, nargs="?", const=10,
                    help="test: show what the desktop says about keyboard use (idle after SECONDS, default 10), "
                         "and whether the after-work sleep would count this machine as in use; Ctrl+C ends it")
+    p.add_argument("--mcp", action="store_true", help="AIStation's job tools for a model (MCP on stdio; OpenCode "
+                                                         "starts this itself)")
     p.add_argument("--work", metavar="HOST", nargs="?", const="127.0.0.1",
                    help="what runs on a machine for others, and what its working-mode card is waiting for")
     p.add_argument("--find", action="store_true", help="list the AIStation nodes on the LAN that share our secret")
@@ -76,6 +78,9 @@ def main():
     p.add_argument("--workspace", metavar="DIR", help="the project whose helpers the Team tab manages "
                                                        "('' = AIStation's own folder)")
     p.add_argument("--hub", metavar="HOST", help="the hub machine requests go to (its LAN IP or name; '' for none)")
+    p.add_argument("--stand-in", metavar="NAME", help="this machine does NAME's jobs for now, within NAME's limits "
+                   "(with --limits); \"\" ends it")
+    p.add_argument("--limits", metavar="LIST", default="", help="for --stand-in: cpus=N,vram_mib=N,ram_gb=N")
     p.add_argument("--story-model", metavar="NAME", help="the Ollama model this machine's story jobs use (one "
                    "installed here, e.g. one made with a long context); \"\" turns story jobs off here")
     p.add_argument("--roles", metavar="LIST", help="set this machine's roles, e.g. image,video or hub "
@@ -275,6 +280,24 @@ def main():
               (f" ({'answers' if up else 'does NOT answer now'})" if a.hub else ""))
         return 0
 
+    if a.stand_in is not None:
+        name = a.stand_in.strip()
+        if not name:
+            roles.set_setting("stand_in", None)
+            print("stand-in ended: this machine's own limits apply again")
+            return 0
+        s = {"for": name}
+        for part in filter(None, (x.strip() for x in a.limits.split(","))):
+            k, _, v = part.partition("=")
+            if k not in ("cpus", "vram_mib", "ram_gb") or not v.isdigit() or int(v) <= 0:
+                print(f"--limits: {part!r}: use cpus=N, vram_mib=N, ram_gb=N", file=sys.stderr)
+                return 2
+            s[k] = int(v)
+        roles.set_setting("stand_in", s)
+        print(f"standing in for {name}: " + (", ".join(f"{k} {v}" for k, v in s.items() if k != "for") or "no limits")
+              + " (cpus + VRAM applied; RAM only reported). Give this machine that machine's roles too (--roles).")
+        return 0
+
     if a.story_model is not None:
         name = a.story_model.strip()
         if name:
@@ -325,6 +348,11 @@ def main():
         except (NodeError, RuntimeError) as e:
             print(f"{a.power}: {e}", file=sys.stderr)
             return 1
+
+    if a.mcp:
+        from aistation import mcp_server
+        mcp_server.serve()
+        return 0
 
     if a.work:
         try:

@@ -12,6 +12,7 @@ secret; every Ollama stays on 127.0.0.1.
   30 min) and says why (a streamed request gets ": waiting ..." comment lines; `--work` lists the waits).
 """
 import json
+import pathlib
 import socket
 import threading
 import time
@@ -319,6 +320,16 @@ def opencode_entry(port=PROXY_PORT):
             "settings": {"baseURL": f"http://127.0.0.1:{port}/v1"}, "discovery": {"format": "openai"}}
 
 
+def mcp_entry():
+    """OpenCode starts AIStation's tools (mcp_server.py) itself: docs/mcp-servers "Local" (type, command, codemode,
+    protocol). No cwd: it runs in the session's project folder, where results belong. codemode false: the tools sit
+    on the model's own tool list (small local models use those best). Execution timeout: the default 12 hours."""
+    import sys
+    root = pathlib.Path(__file__).resolve().parent.parent
+    return {"type": "local", "command": [sys.executable, str(root / "aistationd.py"), "--mcp"],
+            "protocol": "legacy", "codemode": False}
+
+
 def _rewrite(path, change):
     try:
         cfg = json.loads(path.read_text())
@@ -338,23 +349,34 @@ def write_opencode(path=None):
     path = path or team.CONFIG
 
     def change(cfg):
-        provs = cfg.setdefault("providers", {})
-        if not isinstance(provs, dict) or provs.get(PROVIDER) == opencode_entry():
+        provs, mcp = cfg.setdefault("providers", {}), cfg.setdefault("mcp", {})
+        if not isinstance(provs, dict) or not isinstance(mcp, dict):
             return False
-        provs[PROVIDER] = opencode_entry()
+        servers = mcp.setdefault("servers", {})
+        if not isinstance(servers, dict):
+            return False
+        if provs.get(PROVIDER) == opencode_entry() and servers.get(PROVIDER) == mcp_entry():
+            return False
+        provs[PROVIDER], servers[PROVIDER] = opencode_entry(), mcp_entry()
         return True
     done = _rewrite(path, change)
     if done:
-        team.log(f"models: OpenCode now has the \"{PROVIDER}\" provider (every model on the LAN)")
+        team.log(f"models: OpenCode now has AIStation's \"{PROVIDER}\" provider (every model on the LAN) and its "
+                 f"job tools (MCP server \"{PROVIDER}\")")
     return done
 
 
 def remove_opencode(path=None):
     """The uninstall's undo: removes exactly the "aistation" entry (L19). True if it was there."""
     def change(cfg):
+        gone = False
         provs = cfg.get("providers")
-        if not isinstance(provs, dict) or PROVIDER not in provs:
-            return False
-        del provs[PROVIDER]                              # only the entry: the map may have been there before
-        return True
+        if isinstance(provs, dict) and PROVIDER in provs:
+            del provs[PROVIDER]                          # only the entries: the maps may have been there before
+            gone = True
+        servers = (cfg.get("mcp") or {}).get("servers") if isinstance(cfg.get("mcp"), dict) else None
+        if isinstance(servers, dict) and PROVIDER in servers:
+            del servers[PROVIDER]
+            gone = True
+        return gone
     return _rewrite(path or team.CONFIG, change)

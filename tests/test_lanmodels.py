@@ -178,7 +178,7 @@ class OpenCode(Base):
         self.assertEqual((cfg["provider"], cfg["agent"]), (old["provider"], old["agent"]))    # the rest as it was
         self.assertFalse(lanmodels.write_opencode())                       # already there: not rewritten
         self.assertTrue(lanmodels.remove_opencode())
-        self.assertEqual(json.loads(oc.read_text()), dict(old, providers={}))   # exactly the entry went
+        self.assertEqual(json.loads(oc.read_text()), dict(old, providers={}, mcp={"servers": {}}))   # exactly ours
         self.assertFalse(lanmodels.remove_opencode())
         oc.write_text("{ // a comment: not plain JSON\n}")
         self.assertFalse(lanmodels.write_opencode())                       # never rewrites what it can't read

@@ -31,30 +31,30 @@ class Story(unittest.TestCase):
                                             "tools": {"ollama": sys.executable}}))
 
     def test_params(self):
-        w = jobs.TYPES["story"].check
+        w = jobs.TYPES["story-writer"].check
         self.assertEqual(w({"prompt": " a fox "}), {"prompt": "a fox", "words": 1500})
         self.assertEqual(jobs.TYPES["story-review"].check({}), {"prompt": "", "words": 600})   # notes optional
         for bad, words in (({}, "needs a prompt"), ({"prompt": "x", "words": 50}, "100 to 8000"),
                            ({"prompt": 5}, "needs a prompt"), ({"prompt": "x", "words": True}, "100 to 8000")):
             with self.assertRaisesRegex(ValueError, words):
                 w(bad)
-        self.assertEqual({hub.JOB_ROLE[k] for k in ("story", "story-draft", "story-review")}, {"story"})
+        self.assertEqual({hub.JOB_ROLE[k] for k in ("story-writer", "story-draft", "story-review")}, {"story"})
         self.assertEqual(jobs.TYPES["story-review"].inputs, {"text": 2_000_000})
-        self.assertEqual(jobs.TYPES["story"].slot, "gpu")
+        self.assertEqual(jobs.TYPES["story-writer"].slot, "gpu")
 
     def test_not_ready_says_why(self):
         j = self.make(lambda s: [])
         roles.set_setting("story_model", None)
         with self.assertRaisesRegex(LookupError, "no story model is set on this machine: python3 aistationd.py "
                                                  "--story-model NAME"):
-            j.submit("story", {"prompt": "x"})
+            j.submit("story-writer", {"prompt": "x"})
         roles.set_setting("story_model", "nope:1b")
         with self.assertRaisesRegex(LookupError, r"the story model nope:1b isn't installed"):
-            j.submit("story", {"prompt": "x"})
+            j.submit("story-writer", {"prompt": "x"})
 
     def test_a_whole_story(self):
         cl, _j = self.node()
-        job = cl.submit("story", {"prompt": "a fox who keeps a lighthouse", "words": 200})
+        job = cl.submit("story-writer", {"prompt": "a fox who keeps a lighthouse", "words": 200})
         got = self.done(cl, job["id"])
         self.assertEqual(got["state"], "done", got.get("reason"))
         self.assertEqual([o["name"] for o in got["outputs"]], ["story.md"])

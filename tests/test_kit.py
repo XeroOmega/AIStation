@@ -27,6 +27,7 @@ class Kit(unittest.TestCase):
         self.addCleanup(lambda: (setattr(team, "LOG", saved[0]), setattr(roles, "CONFIG", saved[1])))
 
     def plan(self, rl, **kv):
+        kv.setdefault("story_model", "")                 # never looks for the story machine on the real LAN
         return kit.plan(self.proj, "Proj", ["src"], machine="pc3", machine_roles=rl,
                         global_agents=self.glob, **kv)
 
@@ -78,6 +79,42 @@ class Kit(unittest.TestCase):
         self.assertEqual(yaml.safe_load(front(n))["permission"]["bash"], {"*": "ask"})
         perms = yaml.safe_load(front(h))["permissions"]
         self.assertEqual(perms[0], {"action": "*", "resource": "*", "effect": "deny"})
+
+    def test_skills_tools_and_the_story_worker(self):
+        items = dict(self.plan(["code"], story_model="aistation/pc2/gpt-oss:20b"))
+        skills = sorted(p.parent.name for p in items if p.name == "SKILL.md")
+        self.assertEqual(skills, ["aistation", "aistation-image", "aistation-story", "aistation-transcribe",
+                                  "aistation-voice"])
+        for p, t in items.items():
+            if p.name == "SKILL.md":
+                self.assertIn("aistation_ask_job", t, p)                       # the tools, not a shell
+                self.assertIn(f"name: {p.parent.name}\n", t, p)
+        h = items[self.proj / ".opencode" / "agents" / "helper.md"]
+        self.assertIn('  - action: "aistation_*"\n    resource: "*"\n    effect: allow', h)
+        self.assertIn('  - action: skill\n    resource: "aistation*"\n    effect: allow', h)
+        self.assertIn("Your roles: code (GPU of pc3)", h)
+        self.assertNotIn("bash", h)                                           # still no shell
+        sw = items[self.proj / ".opencode" / "agents" / "story-writer.md"]
+        self.assertIn("model: aistation/pc2/gpt-oss:20b", sw)
+        self.assertIn('resource: "stories/*"', sw)
+        self.assertIn('resource: ".ai/records/story-writer/*"', sw)
+        self.assertNotIn('resource: "src/*"', sw)                             # never the code
+        self.assertIn(self.proj / ".ai" / "records" / "story-writer" / ".keep", items)
+        self.assertNotIn(self.proj / ".opencode" / "agents" / "story-writer.md", dict(self.plan(["code"])))
+        n = dict(self.plan(["automation"]))[self.proj / ".opencode" / "agents" / "novice.md"]
+        self.assertIn('"aistation_*": allow', n)
+
+    def test_finds_the_story_machine(self):
+        roles.set_setting("story_model", "gpt-oss-20b-32k:latest")
+        self.assertEqual(kit.find_story_model(["code", "story"], "pc1"), "aistation/pc1/gpt-oss-20b-32k:latest")
+        peers = [{"name": "off", "host": "a"}, {"name": "pc4", "host": "b"}]
+
+        def info(n):
+            if n["name"] == "off":
+                raise OSError("down")
+            return {"roles": ["voice", "story"], "story_model": "qwen3:14b"}
+        self.assertEqual(kit.find_story_model(["code"], "pc1", peers, info), "aistation/pc4/qwen3:14b")
+        self.assertIsNone(kit.find_story_model(["code"], "pc1", peers[:1], info))
 
     def test_existing_files_are_never_changed(self):
         rules = self.proj / ".ai" / "RULES.md"
