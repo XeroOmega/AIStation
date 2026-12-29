@@ -12,6 +12,7 @@ import json
 import pathlib
 import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -423,7 +424,7 @@ def main():
             return 1
 
     secret = lan.load_secret()
-    pw = None
+    pw = watch = None
     if not a.no_power:
         from aistation import idlewatch
         watch = idlewatch.IdleWatch().start()   # is someone at the keyboard? (COSMIC never tells logind)
@@ -495,6 +496,32 @@ def main():
                 team.log(f"update: check failed: {e}")
             time.sleep(update.NODE_EVERY)
     threading.Thread(target=updater, daemon=True, name="aistation-update").start()
+
+    def card_watch():
+        """M19: someone sits down (keyboard / mouse after an idle spell) while this machine works for another one:
+        open the working-mode card in their session, once per busy spell."""
+        shown, card = False, None
+        while watch is not None:
+            time.sleep(3)
+            try:
+                theirs = [j for j in node.work({}, "")["jobs"] if not j["from_here"]]
+                if not theirs:
+                    shown = False
+                    continue
+                if shown or (card and card.poll() is None) or watch.present() is not True:
+                    continue
+                env = watch.session_env()
+                if env is None:
+                    continue
+                shown = True
+                card = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve().parent / "aistation.py"),
+                                         "--working"], env=env, start_new_session=True,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                team.log(f"work: someone is at this machine: showing the working-mode card ({len(theirs)} job(s))")
+            except Exception as e:
+                team.log(f"work: the card watch failed: {e}")
+    if not a.no_power:
+        threading.Thread(target=card_watch, daemon=True, name="aistation-card").start()
 
     if router:
         def finder():                     # the hub learns the LAN's machines itself (no app needed on it)

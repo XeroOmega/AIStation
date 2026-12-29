@@ -172,6 +172,7 @@ class IdleWatch:
         self.last_input = None
         self.error = "not started"
         self.mode = None
+        self.path = None
         self.lock = threading.Lock()
         self.stop = threading.Event()
 
@@ -205,6 +206,7 @@ class IdleWatch:
                 c.sock.settimeout(None)
                 with self.lock:
                     self.error, self.known, self.idle = None, False, False
+                    self.path = path                 # the desktop's socket: where the working-mode card opens
                     self.mode = "keyboard + mouse only" if c.input_only else "any activity (older desktop)"
                 while not self.stop.is_set():
                     c.pump()
@@ -219,6 +221,18 @@ class IdleWatch:
         while not self.stop.is_set():
             self.run_once()
             self.stop.wait(self.retry)
+
+    def session_env(self):
+        """The environment a window needs to open on this desktop (a user service has none of it), or None."""
+        with self.lock:
+            path = None if self.error else self.path
+        if not path:
+            return None
+        run = os.path.dirname(path)
+        env = dict(os.environ, WAYLAND_DISPLAY=os.path.basename(path), XDG_RUNTIME_DIR=run, GDK_BACKEND="wayland")
+        if os.path.exists(os.path.join(run, "bus")):
+            env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={run}/bus"
+        return env
 
     def start(self):
         threading.Thread(target=self.run_forever, daemon=True, name="aistation-idle").start()

@@ -160,6 +160,12 @@ class NodeClient:
         return self.download(None, {k: offer[k] for k in ("name", "size", "sha256")}, folder, timeout=120,
                              endpoint="/v1/update/file")
 
+    def work(self):
+        return self._call("POST", "/v1/work", {})
+
+    def work_stop(self):
+        return self._call("POST", "/v1/work/stop", {})
+
     def update_now(self):
         return self._call("POST", "/v1/update/now", {})
 

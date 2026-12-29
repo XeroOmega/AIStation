@@ -243,6 +243,39 @@ class Node:
             command.hub_heard(body["commander"])
         return {"changed": changed}
 
+    # ---------- working mode (M19): someone at this machine while it works for another one ----------
+    def work(self, body, who):
+        """What runs here, and for whom: the working-mode card shows it."""
+        me = socket.gethostname()
+        out = []
+        for j in self._jobs().active():
+            dest = j.get("dest") or {}
+            out.append({"id": j["id"], "type": j["type"], "state": j["state"], "progress": j.get("progress", 0),
+                        "eta_s": j.get("eta_s"), "started": j.get("started"),
+                        "for": dest.get("profile") or dest.get("node") or j.get("from") or "someone",
+                        "from_here": dest.get("node") == me})
+        return {"host": me, "jobs": out}
+
+    def work_stop(self, body, who):
+        """This machine only (the card's "Stop all work now"): every job here is cancelled (its asker is told why),
+        the models are unloaded, and the machine stops being "woken for work"."""
+        if who not in ("127.0.0.1", "::1"):
+            raise ApiError(403, "only this machine itself can stop its work")
+        me = socket.gethostname()
+        stopped = []
+        for j in self._jobs().active():
+            self._jobs().cancel(j["id"], reason=f"stopped by {me}'s user (they needed the machine)")
+            stopped.append(j["id"])
+        try:
+            from .power import unload_all
+            unload_all()
+        except Exception as e:
+            team.log(f"work: unloading the models failed: {e}")
+        if hasattr(self.power, "woken_for_work"):
+            self.power.woken_for_work = False
+        team.log(f"work: the user here stopped all work ({len(stopped)} job(s))")
+        return {"stopped": stopped}
+
     def update_info(self, body, who):
         """Hub: the newest release it has from GitHub, for the LAN ({} if none)."""
         self._hub()
@@ -396,7 +429,9 @@ def make_server(bind, port, secret, node=None, allow=lan.is_lan):
               ("POST", "/v1/profiles/put"): node.profiles_put,
               ("POST", "/v1/update/info"): node.update_info,
               ("POST", "/v1/update/file"): node.update_file,
-              ("POST", "/v1/update/now"): node.update_now}
+              ("POST", "/v1/update/now"): node.update_now,
+              ("POST", "/v1/work"): node.work,
+              ("POST", "/v1/work/stop"): node.work_stop}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "aistationd/1"

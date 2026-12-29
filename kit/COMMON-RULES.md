@@ -73,6 +73,9 @@ say which rule.
 - L19. An "undo" removes exactly what was made (that one file, that one rule), never the folder around it or
   anything else in it; if you can't name it exactly, say "no exact undo". (Learnt 2026-12-29: `rm -rf ~/.ssh` given
   as the undo for making one key.)
+- L20. In code: check the input's TYPE and validate it BEFORE asking "is it empty?" (a list filtered after the check
+  can still be empty; a JSON file can hold a list or a number). A test named for a case must exercise it: an empty
+  `pass` test is a missing test, say so. (Learnt 2026-12-29: a median that crashed on bad stored values.)
 
 ## After every task (every time)
 - Write ONE log record, plus one `bug` record per bug and one `find` record per new discovery. File name:

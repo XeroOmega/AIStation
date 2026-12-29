@@ -256,6 +256,53 @@ def slot_of(jt, params):
 
 
 # ---------- the store and the queues ----------
+DURATIONS = DIR / "durations.json"     # the last 10 run times of each job type (ETA before progress shows)
+
+
+def _durations(path):
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _times(data, jtype):
+    t = data.get(jtype)
+    return [float(x) for x in t if isinstance(x, (int, float)) and x > 0] if isinstance(t, list) else []
+
+
+def record_duration(jtype, seconds, path=None):
+    """Keeps the last 10 run times (seconds) of a job type; a broken file starts fresh."""
+    path = path or DURATIONS
+    if not isinstance(seconds, (int, float)) or seconds <= 0:
+        return
+    data = _durations(path)
+    data[jtype] = (_times(data, jtype) + [round(float(seconds), 1)])[-10:]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2))
+    os.replace(tmp, path)
+
+
+def typical_duration(jtype, path=None):
+    """The median of the kept run times of a job type, or None if there are none."""
+    t = sorted(_times(_durations(path or DURATIONS), jtype))
+    if not t:
+        return None
+    m = len(t) // 2
+    return t[m] if len(t) % 2 else (t[m - 1] + t[m]) / 2
+
+
+def eta_seconds(progress, elapsed, typical):
+    """Seconds left: from the progress so far, else from the typical run time; None if neither is known."""
+    if progress and 0 < progress < 100:
+        return round(elapsed * (100 - progress) / progress)
+    if isinstance(typical, (int, float)):
+        return max(0, round(typical - elapsed))
+    return None
+
+
 def _now():
     return datetime.datetime.now().isoformat(timespec="seconds")
 
@@ -280,6 +327,7 @@ class Jobs:
         self.wake = threading.Condition(self.lock)
         self.running = {}                  # slot -> (job id, Popen)
         self.cancel_wanted = set()
+        self.cancel_why = {}             # job id -> the reason given with the cancel
         self.stopped = False
         self._mark_lost()
         self.workers = [threading.Thread(target=self._worker, args=(s,), daemon=True, name=f"jobs-{s}")
@@ -378,20 +426,35 @@ class Jobs:
                 pass
         return out
 
-    def cancel(self, jid):
+    def cancel(self, jid, reason=None):
+        """reason: what the asker is told (e.g. "stopped by pc2's user"); default: when it was cancelled."""
         with self.lock:
             job = self._read(jid)
             if job["state"] in FINAL:
                 return job
             if job["state"] == "queued":
-                job.update(state="cancelled", ended=_now(), reason="cancelled before it started")
+                job.update(state="cancelled", ended=_now(), reason=reason or "cancelled before it started")
                 self._write(job)
                 return job
             self.cancel_wanted.add(jid)
+            if reason:
+                self.cancel_why[jid] = reason
             run = next((p for s, (i, p) in self.running.items() if i == jid), None)
         if run and run.poll() is None:
             run.terminate()
         return self._read(jid)
+
+    def active(self):
+        """The jobs here that are queued or running (newest last), for the working-mode card."""
+        out = []
+        for d in sorted(self.base.glob("job_*")):
+            try:
+                j = json.loads((d / "job.json").read_text())
+            except (OSError, ValueError):
+                continue
+            if j.get("state") in ("queued", "running"):
+                out.append(j)
+        return sorted(out, key=lambda j: j.get("created", ""))
 
     def waiting(self):
         """How many jobs here are queued or running (the after-work sleep waits for them)."""
@@ -546,6 +609,9 @@ class Jobs:
         t_start = seen[0]
         stalled = threading.Event()
         quit_dog = threading.Event()
+        typical = typical_duration(job["type"], self.base / "durations.json")
+        if typical:                                # an ETA before the first progress line (model loading)
+            self._update(jid, eta_s=eta_seconds(0, 0, typical))
 
         def watchdog():
             while not quit_dog.wait(min(5.0, jt.stall_s / 4)):
@@ -568,7 +634,7 @@ class Jobs:
                 if pct is not None and pct != last and 0 <= pct <= 100:
                     last = pct
                     took = time.monotonic() - t_start
-                    eta = round((100 - pct) * took / pct) if pct > 0 else None     # for the working-mode card
+                    eta = eta_seconds(pct, took, typical)                           # for the working-mode card
                     self._update(jid, progress=pct, eta_s=eta)
             rc = p.wait()
         finally:
@@ -581,7 +647,9 @@ class Jobs:
         outs = [{"name": f.name, "size": f.stat().st_size, "sha256": _sha256(f)}
                 for f in sorted((d / "out").iterdir()) if f.is_file() and NAME_RE.match(f.name)]
         if cancelled:
-            st, why = "cancelled", "cancelled while running"
+            with self.lock:
+                why = self.cancel_why.pop(jid, None) or "cancelled while running"
+            st = "cancelled"
         elif stalled.is_set():
             mins = jt.stall_s / 60
             st, why = "failed", (f"stalled: it printed nothing for {mins:.0f} min, so it was stopped" if mins >= 1
@@ -595,6 +663,11 @@ class Jobs:
         else:
             tail = (d / "log.txt").read_text(errors="replace").strip().splitlines()[-3:]
             st, why = "failed", f"exit {rc}: " + " | ".join(tail)[-300:]
+        if st == "done":
+            try:
+                record_duration(job["type"], time.monotonic() - t_start, self.base / "durations.json")
+            except OSError as e:
+                team.log(f"jobs: couldn't record {job['type']}'s run time: {e}")
         self._update(jid, state=st, ended=_now(), reason=why, outputs=outs, eta_s=None,
                      progress=100 if st == "done" else last)
         team.log(f"jobs: {jid} {job['type']} {st}" + (f" ({why})" if why else ""))
