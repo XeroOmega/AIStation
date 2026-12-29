@@ -207,6 +207,13 @@ class IdleWatch:
                 if self.known:
                     team.log("power: someone is at the keyboard (the desktop saw input)")
 
+    def state(self):
+        """What the watch knows now, for `--work` (why a working-mode card did or didn't open)."""
+        with self.lock:
+            ago = None if self.last_input is None else round(self.clock() - self.last_input)
+            return {"error": self.error, "mode": self.mode, "socket": self.path, "seen_idle_yet": self.known,
+                    "idle": self.idle, "last_input_s_ago": ago, "idle_after_s": self.timeout_s}
+
     def present(self):
         """True = a person used the keyboard / mouse and hasn't gone idle again; False = idle or not known yet;
         None = no compositor to ask (the caller falls back to logind)."""

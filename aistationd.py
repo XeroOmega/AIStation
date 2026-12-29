@@ -37,6 +37,8 @@ def main():
     p.add_argument("--idle-watch", metavar="SECONDS", type=int, nargs="?", const=10,
                    help="test: show what the desktop says about keyboard use (idle after SECONDS, default 10), "
                         "and whether the after-work sleep would count this machine as in use; Ctrl+C ends it")
+    p.add_argument("--work", metavar="HOST", nargs="?", const="127.0.0.1",
+                   help="what runs on a machine for others, and what its working-mode card is waiting for")
     p.add_argument("--find", action="store_true", help="list the AIStation nodes on the LAN that share our secret")
     p.add_argument("--add", metavar="HOST", help="add a machine to this one's list (e.g. on a hub without the app); "
                                                  "its name and MAC are asked from it")
@@ -306,6 +308,15 @@ def main():
             print(f"{a.power}: {e}", file=sys.stderr)
             return 1
 
+    if a.work:
+        try:
+            w = NodeClient(a.work, a.port).work()
+        except NodeError as e:
+            print(f"{a.work} didn't answer ({e})", file=sys.stderr)
+            return 1
+        print(json.dumps(w, indent=2))
+        return 0
+
     if a.add:
         try:
             info = NodeClient(a.add, a.port).info()
@@ -505,19 +516,31 @@ def main():
         """M19: someone sits down (keyboard / mouse after an idle spell) while this machine works for another one:
         open the working-mode card in their session, once per busy spell."""
         spell, card = idlewatch.CardSpell(), None
+        node.watch = watch
         while watch is not None:
             time.sleep(3)
             try:
                 theirs = [j for j in node.work({}, "")["jobs"] if not j["from_here"]]
-                if not spell.step(bool(theirs), watch.present()) or (card and card.poll() is None):
+                here = watch.present()
+                go = spell.step(bool(theirs), here)
+                node.card_note = ("no other machine's work here" if not theirs else
+                                  "shown for this busy spell" if spell.shown and not go else
+                                  "waiting: someone must be away (idle), then come back" if not spell.away else
+                                  "away seen: opens on the next keyboard / mouse input")
+                if not go:
+                    continue
+                if card and card.poll() is None:
+                    node.card_note = "a card is already open"
                     continue
                 env = watch.session_env()
                 if env is None:
                     spell.shown = False                  # no desktop to show it on: try again next round
+                    node.card_note = "no desktop session to open it in"
                     continue
                 card = subprocess.Popen([sys.executable, str(pathlib.Path(__file__).resolve().parent / "aistation.py"),
                                          "--working"], env=env, start_new_session=True,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                node.card_note = "opened"
                 team.log(f"work: someone is at this machine: showing the working-mode card ({len(theirs)} job(s))")
             except Exception as e:
                 team.log(f"work: the card watch failed: {e}")

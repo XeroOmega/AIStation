@@ -88,6 +88,8 @@ class Node:
         self.port = port
         self.power = power or _NoPower()
         self.update_check = None             # set by aistationd (update round), for /v1/update/now
+        self.watch = None                    # set by aistationd: the desktop's idle watch (working-mode card)
+        self.card_note = "no card yet"       # set by aistationd's card watch: what it last decided
         self.slot_locks = {"gpu": threading.Lock(), "cpu": threading.Lock()}
         if jobs is True:
             from . import jobs as jobs_mod
@@ -254,7 +256,8 @@ class Node:
                         "eta_s": j.get("eta_s"), "started": j.get("started"),
                         "for": dest.get("profile") or dest.get("node") or j.get("from") or "someone",
                         "from_here": dest.get("node") == me})
-        return {"host": me, "jobs": out}
+        return {"host": me, "jobs": out, "card": self.card_note,
+                "desktop": self.watch.state() if self.watch is not None else {"error": "no idle watch (power off?)"}}
 
     def work_stop(self, body, who):
         """This machine only (the card's "Stop all work now"): every job here is cancelled (its asker is told why),

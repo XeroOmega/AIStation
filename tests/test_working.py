@@ -100,6 +100,25 @@ class Spell(unittest.TestCase):
         self.assertTrue(c2.step(True, True))
 
 
+class WatchState(unittest.TestCase):
+    def test_says_what_it_knows(self):
+        from aistation.idlewatch import IdleWatch
+        now = [100.0]
+        w = IdleWatch(timeout_s=120, clock=lambda: now[0])
+        self.assertEqual(w.state()["error"], "not started")
+        w.error = None
+        w._on("resumed")
+        now[0] = 130.0
+        s = w.state()
+        self.assertEqual((s["seen_idle_yet"], s["last_input_s_ago"], s["idle_after_s"]), (False, 30, 120))
+        w._on("idled")
+        self.assertEqual((w.state()["seen_idle_yet"], w.state()["idle"]), (True, True))
+
+    def test_the_work_report_says_why_no_card(self):
+        n = daemon.Node(jobs=False)
+        self.assertEqual(n.card_note, "no card yet")
+
+
 class Words(unittest.TestCase):
     def test_card_lines(self):
         from aistation.ui import working   # needs gi; the app's machines have it
