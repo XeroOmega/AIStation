@@ -1,0 +1,30 @@
+# Second Ollama, CPU / system RAM only: the machine's CPU slot (copied from the workspace's .work/setup/, 2026-12-27).
+# Same models as the main Ollama (same user, same model folder); its own port and its own scheduler, so the GPU
+# Ollama's memory planning can never evict the CPU helper. Needs Ollama installed (the official script makes the
+# `ollama` user and /usr/local/bin/ollama). Install (optional, system service, needs sudo):
+#   sudo cp setup/ollama-cpu.service /etc/systemd/system/ && sudo systemctl daemon-reload
+#   sudo systemctl enable --now ollama-cpu
+# Use it from a shell with:  OLLAMA_HOST=127.0.0.1:11435 ollama ps
+[Unit]
+Description=Ollama (CPU only, port 11435)
+After=network-online.target ollama.service
+
+[Service]
+ExecStart=/usr/local/bin/ollama serve
+User=ollama
+Group=ollama
+Restart=always
+RestartSec=3
+Environment="OLLAMA_HOST=127.0.0.1:11435"
+Environment="CUDA_VISIBLE_DEVICES=-1"
+Environment="OLLAMA_NUM_GPU=0"
+Environment="OLLAMA_CONTEXT_LENGTH=65536"
+Environment="OLLAMA_FLASH_ATTENTION=1"
+Environment="OLLAMA_KV_CACHE_TYPE=q8_0"
+Environment="OLLAMA_MAX_LOADED_MODELS=1"
+Environment="OLLAMA_KEEP_ALIVE=30m"
+Environment="OLLAMA_NOPRUNE=1"
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+[Install]
+WantedBy=default.target

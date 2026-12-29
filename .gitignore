@@ -1,0 +1,23 @@
+# Each installation's own data: secret, settings, profiles, jobs, uploads, logs. Never published.
+state/
+# Release zips and work notes
+dist/
+.work/
+__pycache__/
+*.pyc
+# The owner's own notes and AI-tool settings (machine names, IPs, paths): kept local
+private-words.txt
+PLAN-multi-pc.md
+handoff.md
+AGENTS.md
+.claude/
+.opencode/
+opencode.json
+opencode.jsonc
+.mcp.json
+.ai/
+PROJECT_CONTEXT.md
+/VISION.md
+aistation-output/
+# Other projects cloned here by hand (not part of AIStation)
+gpu-unlock/

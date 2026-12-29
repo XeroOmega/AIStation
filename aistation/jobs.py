@@ -1,0 +1,527 @@
+"""Jobs on this machine: a FIXED list of job types, one queue per slot, results as files.
+
+Each job type is one checked program call (never a free command). States:
+  queued -> running -> done | failed | cancelled | lost
+"lost" = the daemon restarted while the job was queued or running (each start has a new boot ID), so a job can
+never hang or report a false success. A running job holds its slot (Ollama loads there are refused) and keeps the
+machine awake. A job waits while Ollama holds a model in its slot.
+Files: state/jobs/<id>/ (job.json, log.txt, out/). Results are listed with size + sha256 and sent whole, no limit.
+"""
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+from . import roles, team
+
+DIR = team.STATE / "jobs"
+KEEP_DAYS = 7
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+ID_RE = re.compile(r"^job_[0-9a-f]{16}$")
+FINAL = ("done", "failed", "cancelled", "lost")
+# gpu / cpu: AI work (one each per machine; waits while Ollama holds a model there). light: no AI (checksums,
+# measuring, ffmpeg): its own queue, never waits for Ollama and never blocks a model load.
+AI_SLOTS = ("gpu", "cpu")
+SLOTS = AI_SLOTS + ("light",)
+
+
+# ---------- job types ----------
+class JobType:
+    """slot: 'gpu' | 'cpu'. tool: needed program (roles.tools() name) or None. build(params, out_dir, tools) ->
+    argv. check(params) -> cleaned params or raises ValueError. progress(line) -> 0..100 or None."""
+
+    def __init__(self, name, slot, tool, check, build, progress=None, vram_mib=0, inputs=None, stall_s=1800):
+        """vram_mib: free VRAM the job needs to start (the hub checks it; a game may be using the GPU).
+        inputs: {key: max bytes} of the files it takes; build() finds their paths in params["_inputs"][key].
+        stall_s: a running job that prints nothing for this long is stopped and fails as "stalled"."""
+        self.name, self.slot, self.tool, self.check, self.build = name, slot, tool, check, build
+        self.progress = progress or (lambda line: None)
+        self.vram_mib = vram_mib
+        self.inputs = inputs or {}
+        self.stall_s = stall_s
+
+
+_SELFTEST = r"""
+import pathlib, sys, time
+secs, text = int(sys.argv[1]), sys.argv[2]
+for i in range(secs):
+    print(f"progress {int(100 * i / max(secs, 1))}", flush=True)
+    time.sleep(1)
+pathlib.Path("out/selftest.txt").write_text(text + "\n")
+print("progress 100", flush=True)
+"""
+
+
+def _check_selftest(p):
+    secs = p.get("seconds", 3)
+    text = p.get("text", "AIStation selftest")
+    if not isinstance(secs, int) or not 0 <= secs <= 120:
+        raise ValueError("seconds must be 0 to 120")
+    if not isinstance(text, str) or len(text) > 500:
+        raise ValueError("text must be a string up to 500 characters")
+    slot = p.get("slot", "cpu")
+    if slot not in ("cpu", "gpu"):
+        raise ValueError("slot must be cpu or gpu")
+    return {"seconds": secs, "text": text, "slot": slot}
+
+
+def _progress_pct(line):
+    m = re.match(r"progress (\d+)", line)
+    return int(m.group(1)) if m else None
+
+
+_CHECKSUM = r"""
+import hashlib, pathlib, sys
+src = pathlib.Path(sys.argv[1])
+h = hashlib.sha256()
+with open(src, "rb") as f:
+    for chunk in iter(lambda: f.read(1 << 20), b""):
+        h.update(chunk)
+pathlib.Path("out/checksum.txt").write_text(f"{src.name} {src.stat().st_size} bytes sha256 {h.hexdigest()}\n")
+print("progress 100", flush=True)
+"""
+
+
+_SCRIPTS = pathlib.Path(__file__).resolve().parent / "jobscripts"
+
+
+def _check_take(p):
+    """{"script": optional text the actor read}: the report then lists missed / added / changed words."""
+    script = p.get("script", "")
+    if not isinstance(script, str) or len(script) > 200_000:
+        raise ValueError("script must be text (at most 200,000 characters)")
+    return {"script": script} if script.strip() else {}
+
+
+def whisper_model():
+    """The ggml model for whisper-cli: the "whisper_model" setting, else the best one in the usual folders."""
+    given = roles.setting("whisper_model")
+    if given and os.path.isfile(os.path.expanduser(given)):
+        return os.path.expanduser(given)
+    found = []
+    for d in ("~/whisper.cpp/models", "~/Apps/whisper.cpp/models"):
+        found += sorted(pathlib.Path(os.path.expanduser(d)).glob("ggml-*.bin"))
+    rank = ("large-v3-turbo", "large-v3", "medium.en", "medium", "small.en", "small", "base.en", "base")
+    for r in rank:
+        for f in found:
+            if f.name == f"ggml-{r}.bin":
+                return str(f)
+    return str(found[0]) if found else None
+
+
+def _build_take(p, out, tools):
+    argv = [sys.executable, "-I", str(_SCRIPTS / "take.py"), "--ffmpeg", tools["ffmpeg"]]
+    if tools.get("deep-filter"):
+        argv.append(f"--deep-filter={tools['deep-filter']}")
+    if p.get("script"):
+        f = pathlib.Path(out).parent / "script.txt"
+        f.write_text(p["script"])
+        argv.append(f"--script-file={f}")
+        if tools.get("whisper-cli"):
+            argv.append(f"--whisper={tools['whisper-cli']}")
+            m = whisper_model()
+            if m:
+                argv.append(f"--whisper-model={m}")
+    return argv + ["--", p["_inputs"]["audio"]]
+
+
+def _check_checksum(p):
+    return {}
+
+
+TYPES = {
+    # A harmless job to check the whole path on real machines (writes one small text file).
+    "selftest": JobType("selftest", "cpu", None, _check_selftest,
+                        lambda p, out, tools: [sys.executable, "-c", _SELFTEST, str(p["seconds"]), p["text"]],
+                        _progress_pct),
+    # Checks the INPUT path: the file arrives, and its size + sha256 come back as a small text file.
+    "checksum": JobType("checksum", "light", None, _check_checksum,
+                        lambda p, out, tools: [sys.executable, "-c", _CHECKSUM, p["_inputs"]["file"]],
+                        _progress_pct, inputs={"file": 20 * 10 ** 9}),
+    # M12: a voice take -> cleaned take-clean.wav + an ACX report (ffmpeg only, no AI). The raw take is kept.
+    "take": JobType("take", "light", "ffmpeg", _check_take, _build_take, _progress_pct, inputs={"audio": 8 * 10 ** 9}),
+}
+
+
+def safe_name(name, fallback="input"):
+    """A file name that matches NAME_RE: "my take 1.wav" -> "my_take_1.wav"; nothing usable -> fallback."""
+    s = re.sub(r"[^A-Za-z0-9._-]+", "_", name or "").lstrip("._-")[:120]
+    return s if NAME_RE.match(s) else fallback
+
+
+def check_inputs(jt, inputs):
+    """{key: path} for a job of type jt: every declared input given, nothing else, each within its size cap."""
+    inputs = dict(inputs or {})
+    missing = [k for k in jt.inputs if k not in inputs]
+    extra = [k for k in inputs if k not in jt.inputs]
+    if missing:
+        raise ValueError(f"{jt.name} needs the file(s): {', '.join(missing)}")
+    if extra:
+        raise ValueError(f"{jt.name} takes no file named {', '.join(extra)}")
+    for k, p in inputs.items():
+        size = os.path.getsize(p)
+        if size > jt.inputs[k]:
+            raise ValueError(f"{k} is {size / 1e9:.1f} GB; {jt.name} takes at most {jt.inputs[k] / 1e9:.1f} GB")
+    return inputs
+
+
+def slot_of(jt, params):
+    return params.get("slot", jt.slot) if jt.name == "selftest" else jt.slot
+
+
+# ---------- the store and the queues ----------
+def _now():
+    return datetime.datetime.now().isoformat(timespec="seconds")
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class Jobs:
+    """All jobs of this machine. ollama_busy(slot) -> model names loaded in that slot's Ollama (job waits)."""
+
+    def __init__(self, ollama_busy=lambda slot: [], power=None, base=None, poll=2.0):
+        self.base = base or DIR
+        self.base.mkdir(parents=True, exist_ok=True)
+        self.boot = secrets.token_hex(8)
+        self.ollama_busy, self.power, self.poll = ollama_busy, power, poll
+        self.lock = threading.Lock()
+        self.wake = threading.Condition(self.lock)
+        self.running = {}                  # slot -> (job id, Popen)
+        self.cancel_wanted = set()
+        self.stopped = False
+        self._mark_lost()
+        self.workers = [threading.Thread(target=self._worker, args=(s,), daemon=True, name=f"jobs-{s}")
+                        for s in SLOTS]
+        for w in self.workers:
+            w.start()
+
+    # job.json
+    def _path(self, jid):
+        if not ID_RE.match(jid or ""):
+            raise KeyError(jid)
+        return self.base / jid
+
+    def _read(self, jid):
+        try:
+            return json.loads((self._path(jid) / "job.json").read_text())
+        except (OSError, ValueError):
+            raise KeyError(jid) from None
+
+    def _write(self, job):
+        d = self._path(job["id"])
+        tmp = d / "job.json.tmp"
+        tmp.write_text(json.dumps(job, indent=2))
+        os.replace(tmp, d / "job.json")
+
+    def _update(self, jid, **kv):
+        job = self._read(jid)
+        if job["state"] in FINAL and "state" not in kv:
+            return job                             # a late progress / reason note never changes a finished job
+        job.update(kv)
+        self._write(job)
+        return job
+
+    def _mark_lost(self):
+        for d in self.base.glob("job_*"):
+            try:
+                job = json.loads((d / "job.json").read_text())
+            except (OSError, ValueError):
+                continue
+            if job.get("state") in ("queued", "running"):
+                job.update(state="lost", ended=_now(),
+                           reason="the AIStation daemon on this machine restarted while the job was "
+                                  + job["state"])
+                self._write(job)
+                team.log(f"jobs: {job['id']} ({job.get('type')}) lost: daemon restarted")
+
+    # the API side
+    def submit(self, jtype, params, who="", dest=None, inputs=None, move=False):
+        """inputs: {key: path of a file here}; the files are copied (or moved, for uploads) into the job."""
+        jt = TYPES.get(jtype)
+        if jt is None:
+            raise ValueError(f"no job type {jtype!r} here (types: {', '.join(sorted(TYPES))})")
+        params = jt.check(dict(params or {}))
+        inputs = check_inputs(jt, inputs)
+        slot = slot_of(jt, params)
+        if "hub" in roles.roles():
+            raise PermissionError("this machine is the hub: it stores and routes jobs but runs none")
+        if slot in AI_SLOTS and roles.caps()[slot] == 0:
+            raise PermissionError(f"this machine runs no AI on its {slot.upper()} (caps 0)")
+        if jt.tool and not roles.tools().get(jt.tool):
+            raise LookupError(f"{jt.tool} isn't installed on this machine")
+        jid = "job_" + secrets.token_hex(8)
+        d = self.base / jid
+        (d / "out").mkdir(parents=True)
+        names = {}
+        try:
+            for k, src in inputs.items():
+                (d / "in").mkdir(exist_ok=True)
+                name = safe_name(os.path.basename(src), k)
+                (shutil.move if move else shutil.copyfile)(src, d / "in" / name)
+                names[k] = name
+        except OSError:
+            shutil.rmtree(d, ignore_errors=True)
+            raise
+        job = {"id": jid, "type": jtype, "params": params, "slot": slot, "state": "queued", "reason": "",
+               "progress": 0, "created": _now(), "started": None, "ended": None, "boot": self.boot,
+               "from": who, "dest": dest, "outputs": [], "inputs": names}
+        with self.lock:
+            self._write(job)
+            self.wake.notify_all()
+        team.log(f"jobs: {jid} {jtype} queued on the {slot.upper()} (from {who or 'here'})")
+        return job
+
+    def get(self, jid):
+        return self._read(jid)
+
+    def list(self, limit=50):
+        out = []
+        for d in sorted(self.base.glob("job_*"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit]:
+            try:
+                out.append(json.loads((d / "job.json").read_text()))
+            except (OSError, ValueError):
+                pass
+        return out
+
+    def cancel(self, jid):
+        with self.lock:
+            job = self._read(jid)
+            if job["state"] in FINAL:
+                return job
+            if job["state"] == "queued":
+                job.update(state="cancelled", ended=_now(), reason="cancelled before it started")
+                self._write(job)
+                return job
+            self.cancel_wanted.add(jid)
+            run = next((p for s, (i, p) in self.running.items() if i == jid), None)
+        if run and run.poll() is None:
+            run.terminate()
+        return self._read(jid)
+
+    def waiting(self):
+        """How many jobs here are queued or running (the after-work sleep waits for them)."""
+        n = 0
+        for d in self.base.glob("job_*"):
+            try:
+                n += json.loads((d / "job.json").read_text()).get("state") in ("queued", "running")
+            except (OSError, ValueError):
+                pass
+        return n
+
+    def busy_slots(self):
+        """{slot: job id} of what runs now (the daemon refuses Ollama loads there)."""
+        with self.lock:
+            return {s: i for s, (i, _p) in self.running.items()}
+
+    def file_path(self, jid, name):
+        """Path of a result file, or KeyError. Only names listed in the job's outputs."""
+        job = self._read(jid)
+        if not NAME_RE.match(name or "") or name not in {o["name"] for o in job.get("outputs", [])}:
+            raise KeyError(name)
+        p = self._path(jid) / "out" / name
+        if not p.is_file():
+            raise KeyError(name)
+        return p
+
+    def cleanup(self, days=KEEP_DAYS):
+        """Deletes finished jobs older than `days`. Returns how many."""
+        cut = time.time() - days * 86400
+        n = 0
+        for d in self.base.glob("job_*"):
+            try:
+                job = json.loads((d / "job.json").read_text())
+            except (OSError, ValueError):
+                continue
+            if job.get("state") in FINAL and (d / "job.json").stat().st_mtime < cut:
+                shutil.rmtree(d, ignore_errors=True)
+                n += 1
+        if n:
+            team.log(f"jobs: cleaned up {n} job(s) older than {days} days")
+        return n
+
+    # the worker side
+    def _next(self, slot):
+        """The oldest queued job for this slot (FIFO), or None."""
+        best = None
+        for d in self.base.glob("job_*"):
+            try:
+                job = json.loads((d / "job.json").read_text())
+            except (OSError, ValueError):
+                continue
+            if job.get("state") == "queued" and job.get("slot") == slot and (best is None or
+                                                                             job["created"] < best["created"]):
+                best = job
+        return best
+
+    def close(self):
+        """Stops the workers and any running job (it ends as lost; for tests and daemon shutdown)."""
+        with self.lock:
+            self.stopped = True
+            self.wake.notify_all()
+            procs = [p for _i, p in self.running.values()]
+        for p in procs:
+            if p.poll() is None:
+                p.terminate()
+
+    def _worker(self, slot):
+        while not self.stopped:
+            try:
+                self._step(slot)
+            except Exception as e:                 # a bad job must never kill the slot's queue
+                team.log(f"jobs: {slot} worker error: {type(e).__name__}: {e}")
+                time.sleep(self.poll)
+
+    def _step(self, slot):
+        """One turn of a slot's worker: run the oldest queued job, or wait."""
+        with self.lock:
+            if self.stopped:
+                return
+            job = self._next(slot)
+            if job is None:
+                self.wake.wait(self.poll)
+                return
+        held = self.ollama_busy(slot) if slot in AI_SLOTS else []
+        if held:
+            why = f"waiting: the {slot.upper()} holds {', '.join(held)}"
+            with self.lock:
+                cur = self._read(job["id"])
+                if cur["state"] == "queued" and cur.get("reason") != why:
+                    self._update(job["id"], reason=why)
+            time.sleep(self.poll)
+            return
+        self._run(slot, job)
+
+    def _run(self, slot, job):
+        """Runs one job. Whatever goes wrong, the process is stopped, files closed, the slot freed, and the job
+        ends in a final state (never stuck at "running")."""
+        jid = job["id"]
+        log = p = None
+        try:
+            with (self.power.working() if self.power else _Null()):
+                log, p = self._start(slot, job)
+                if p is not None:
+                    self._finish(slot, job, log, p)
+        except Exception as e:
+            team.log(f"jobs: {jid} broke: {type(e).__name__}: {e}")
+            try:
+                if self._read(jid)["state"] not in FINAL:
+                    self._update(jid, state="failed", ended=_now(), reason=f"AIStation error: {e}")
+            except (KeyError, OSError):
+                pass
+        finally:
+            if p is not None and p.poll() is None:
+                p.kill()
+                p.wait()
+            if p is not None and p.stdout:
+                p.stdout.close()
+            if log:
+                log.close()
+            with self.lock:
+                if self.running.get(slot, (None,))[0] == jid:
+                    self.running.pop(slot)
+                self.cancel_wanted.discard(jid)
+
+    def _start(self, slot, job):
+        """(log file, Popen) of a started job, or (None, None) if it was cancelled or couldn't start."""
+        jt = TYPES[job["type"]]
+        jid, d = job["id"], self._path(job["id"])
+        ins = {k: str(d / "in" / n) for k, n in (job.get("inputs") or {}).items()}
+        argv = jt.build(dict(job["params"], _inputs=ins), d / "out", roles.tools())
+        with self.lock:
+            if self.stopped or self._read(jid)["state"] != "queued":
+                return None, None                  # cancelled meanwhile
+            self._update(jid, state="running", started=_now(), reason="")
+            log = open(d / "log.txt", "w")
+            try:
+                p = subprocess.Popen(argv, cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                     bufsize=1)
+            except OSError as e:
+                log.close()
+                self._update(jid, state="failed", ended=_now(), reason=f"couldn't start: {e}")
+                return None, None
+            self.running[slot] = (jid, p)
+        team.log(f"jobs: {jid} {job['type']} running on the {slot.upper()}")
+        return log, p
+
+    def _finish(self, slot, job, log, p):
+        jt = TYPES[job["type"]]
+        jid, d = job["id"], self._path(job["id"])
+        last = 0
+        seen = [time.monotonic()]                  # when the job last printed anything
+        t_start = seen[0]
+        stalled = threading.Event()
+        quit_dog = threading.Event()
+
+        def watchdog():
+            while not quit_dog.wait(min(5.0, jt.stall_s / 4)):
+                if time.monotonic() - seen[0] > jt.stall_s and p.poll() is None:
+                    stalled.set()
+                    team.log(f"jobs: {jid} {job['type']} stalled (no output for {jt.stall_s // 60 or 1} min): "
+                             f"stopping it")
+                    p.terminate()
+                    if not quit_dog.wait(10) and p.poll() is None:
+                        p.kill()
+                    return
+
+        dog = threading.Thread(target=watchdog, daemon=True)
+        dog.start()
+        try:
+            for line in p.stdout:
+                seen[0] = time.monotonic()
+                log.write(line)
+                pct = jt.progress(line.strip())
+                if pct is not None and pct != last and 0 <= pct <= 100:
+                    last = pct
+                    took = time.monotonic() - t_start
+                    eta = round((100 - pct) * took / pct) if pct > 0 else None     # for the working-mode card
+                    self._update(jid, progress=pct, eta_s=eta)
+            rc = p.wait()
+        finally:
+            quit_dog.set()
+            dog.join(15)
+        log.flush()
+        with self.lock:
+            cancelled = jid in self.cancel_wanted
+            stopping = self.stopped
+        outs = [{"name": f.name, "size": f.stat().st_size, "sha256": _sha256(f)}
+                for f in sorted((d / "out").iterdir()) if f.is_file() and NAME_RE.match(f.name)]
+        if cancelled:
+            st, why = "cancelled", "cancelled while running"
+        elif stalled.is_set():
+            mins = jt.stall_s / 60
+            st, why = "failed", (f"stalled: it printed nothing for {mins:.0f} min, so it was stopped" if mins >= 1
+                                 else f"stalled: it printed nothing for {jt.stall_s:.0f} s, so it was stopped")
+        elif stopping and rc != 0:
+            st, why = "lost", "the AIStation daemon on this machine stopped while the job was running"
+        elif rc == 0 and outs:
+            st, why = "done", ""
+        elif rc == 0:
+            st, why = "failed", "it finished but made no result file"
+        else:
+            tail = (d / "log.txt").read_text(errors="replace").strip().splitlines()[-3:]
+            st, why = "failed", f"exit {rc}: " + " | ".join(tail)[-300:]
+        self._update(jid, state=st, ended=_now(), reason=why, outputs=outs, eta_s=None,
+                     progress=100 if st == "done" else last)
+        team.log(f"jobs: {jid} {job['type']} {st}" + (f" ({why})" if why else ""))
+
+
+class _Null:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False

@@ -1,0 +1,18 @@
+# AIStation LAN node (user service). Install:
+#   cp ~/dev/AIStation/aistationd.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now aistationd
+#   sudo loginctl enable-linger $USER      # so it also runs with nobody logged in (needed for Wake-on-LAN later)
+[Unit]
+Description=AIStation LAN node (aistationd)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 %h/dev/AIStation/aistationd.py
+WorkingDirectory=%h/dev/AIStation
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

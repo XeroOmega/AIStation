@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=AIStation
+Comment=Manage the local AI helpers: models, helpers, bench, team
+Exec=python3 @AISTATION_DIR@/aistation.py
+Path=@AISTATION_DIR@
+Icon=system-users
+Terminal=false
+Categories=Development;
+StartupWMClass=dev.xero.AIStation
