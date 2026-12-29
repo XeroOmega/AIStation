@@ -37,6 +37,8 @@ def main():
                    help="test: show what the desktop says about keyboard use (idle after SECONDS, default 10), "
                         "and whether the after-work sleep would count this machine as in use; Ctrl+C ends it")
     p.add_argument("--find", action="store_true", help="list the AIStation nodes on the LAN that share our secret")
+    p.add_argument("--add", metavar="HOST", help="add a machine to this one's list (e.g. on a hub without the app); "
+                                                 "its name and MAC are asked from it")
     p.add_argument("--wake", metavar="HOST", help="wake HOST (MAC from the Nodes list, or --mac) and wait for it")
     p.add_argument("--mac")
     p.add_argument("--power", metavar="HOST", help="HOST's power state (is sleep blocked, and why)")
@@ -303,6 +305,20 @@ def main():
             print(f"{a.power}: {e}", file=sys.stderr)
             return 1
 
+    if a.add:
+        try:
+            info = NodeClient(a.add, a.port).info()
+        except NodeError as e:
+            print(f"{a.add} didn't answer ({e}): is its aistationd running, with the same secret?", file=sys.stderr)
+            return 1
+        try:
+            e = nodes.add(a.add, a.port, name=info.get("host"), mac=a.mac or (info.get("iface") or {}).get("mac"))
+        except (ValueError, OSError) as err:
+            print(f"can't add {a.add}: {err}", file=sys.stderr)
+            return 1
+        print(f"added {e['name']} ({e['host']}:{e['port']}, mac {e['mac'] or '?'}, roles {info.get('roles')})")
+        return 0
+
     if a.find:
         found = nodes.discover(lan.load_secret(), timeout=2)
         for n in found:
@@ -446,7 +462,10 @@ def main():
                 try:
                     team.log(f"update: {update.hub_fetch()}")
                 except update.UpdateError as e:
-                    team.log(f"update: {e}")
+                    # e.g. GitHub's archive answers 404 for a few seconds after a tag is pushed: try again at the
+                    # next round (30 min), not in 6 hours
+                    upd["hub_at"] = time.monotonic() - update.HUB_EVERY + update.NODE_EVERY
+                    team.log(f"update: {e} (trying again in {update.NODE_EVERY // 60} min)")
             host = request.hub_host()
             if "hub" in roles.roles():
                 client = update.LocalHub()
@@ -468,6 +487,19 @@ def main():
                 team.log(f"update: check failed: {e}")
             time.sleep(update.NODE_EVERY)
     threading.Thread(target=updater, daemon=True, name="aistation-update").start()
+
+    if router:
+        def finder():                     # the hub learns the LAN's machines itself (no app needed on it)
+            time.sleep(30)
+            while True:
+                try:
+                    got = nodes.learn(nodes.discover(secret, timeout=2))
+                    if got:
+                        team.log(f"nodes: the hub now knows {', '.join(got)}")
+                except Exception as e:
+                    team.log(f"nodes: finding machines failed: {e}")
+                time.sleep(600)
+        threading.Thread(target=finder, daemon=True, name="aistation-finder").start()
     srv = daemon.make_server(a.bind, a.port, secret, node)
     try:
         nodes.serve_discovery(secret, node.facts, bind=a.bind)

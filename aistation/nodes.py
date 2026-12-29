@@ -62,6 +62,37 @@ def remember(host, port, **facts):
             return
 
 
+def learn(found, me=None):
+    """The hub keeps its list up to date from discovery (`discover()`'s answers, all signed with our secret):
+    a new machine is added; a known MAC at a new address is moved there (DHCP); `me` (this machine's host name)
+    is skipped. Returns the names added or moved."""
+    me = me or socket.gethostname()
+    nodes, changed, dirty = load(), [], False
+    for f in found:
+        ip, port, mac, name = f.get("ip") or f.get("from"), f.get("port") or lan.PORT, f.get("mac") or "", f.get("host")
+        if not ip or name == me or not lan.is_lan(ip):
+            continue
+        same_mac = next((n for n in nodes if mac and n.get("mac", "").lower() == mac.lower()), None)
+        same_addr = next((n for n in nodes if n["host"] == ip and n.get("port", lan.PORT) == port), None)
+        if same_addr:
+            if mac and not same_addr.get("mac"):
+                same_addr["mac"], dirty = mac, True
+            continue
+        if same_mac:
+            team.log(f"nodes: {same_mac.get('name')} moved {same_mac['host']} -> {ip}")
+            same_mac.update(host=ip, port=port)
+            changed.append(same_mac.get("name") or ip)
+            continue
+        entry = {"name": name or ip, "host": ip, "port": port, "mac": mac,
+                 "added": datetime.datetime.now().isoformat(timespec="seconds"), "found": True}
+        nodes.append(entry)
+        team.log(f"nodes: found {entry['name']} ({ip}:{port}) on the LAN")
+        changed.append(entry["name"])
+    if changed or dirty:
+        _save(nodes)
+    return changed
+
+
 def remove(host, port=lan.PORT):
     nodes = load()
     keep = [n for n in nodes if not (n["host"] == host and n.get("port", lan.PORT) == port)]

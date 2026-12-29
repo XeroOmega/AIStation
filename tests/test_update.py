@@ -10,11 +10,15 @@ import unittest
 import urllib.error
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from aistation import daemon, lan, roles, team, update  # noqa: E402
+from aistation import __version__, daemon, lan, roles, team, update  # noqa: E402
+
+_maj, _min, _pat = map(int, __version__.split("."))
+NEW = f"{_maj}.{_min + 1}.0"          # always newer than the code running the tests
+TAG = f"v{NEW}"
 from aistation.node_api import NodeClient  # noqa: E402
 
 
-def archive(version="0.13.0", top="AIStation-0.13.0", extra=(), files=None, link=None):
+def archive(version=NEW, top=f"AIStation-{NEW}", extra=(), files=None, link=None):
     """A GitHub-like release .tar.gz (bytes)."""
     files = dict(files if files is not None else {
         "aistationd.py": "print('new daemon')\n",
@@ -67,7 +71,7 @@ class Base(unittest.TestCase):
 
 class Archive(Base):
     def test_good_one(self):
-        names = [n for n, _m in update.check_archive(self.file(archive()), "v0.13.0")]
+        names = [n for n, _m in update.check_archive(self.file(archive()), TAG)]
         self.assertIn("aistation/new_module.py", names)
 
     def test_refused(self):
@@ -75,16 +79,16 @@ class Archive(Base):
                  (archive(extra=[("/etc/evil", "x")]), "unsafe path"),
                  (archive(link="aistation/link.py"), "link or special file"),
                  (archive(extra=[("other-top/x.py", "x")]), "exactly one top folder"),
-                 (archive(version="0.12.9"), "says version 0.12.9, its tag says v0.13.0"),
+                 (archive(version="0.12.9"), f"says version 0.12.9, its tag says {TAG}"),
                  (archive(files={"README.md": "hi"}), "isn't AIStation"),
                  (b"not a tarball", "unreadable")]
         for data, why in cases:
             with self.subTest(why=why):
                 with self.assertRaisesRegex(update.UpdateError, why):
-                    update.check_archive(self.file(data), "v0.13.0")
+                    update.check_archive(self.file(data), TAG)
 
     def test_versions(self):
-        self.assertTrue(update.newer("0.13.0", "0.12.3"))
+        self.assertTrue(update.newer(NEW, "0.12.3"))
         self.assertTrue(update.newer("v0.12.10", "0.12.9"))           # numbers, not text
         self.assertFalse(update.newer("0.12.3", "0.12.3"))
         self.assertFalse(update.newer("garbage", "0.12.3"))
@@ -105,17 +109,17 @@ class FakeGitHub:
 
 class Hub(Base):
     def test_fetch_newest_tag_once(self):
-        gh = FakeGitHub(["v0.9.0", "v0.13.0", "v0.12.3", "nightly", "v0.13.0-rc1"], archive())
-        self.assertEqual(update.hub_fetch("someone/AIStation", gh), "the hub fetched v0.13.0")
-        self.assertEqual(gh.urls[1], "https://codeload.github.com/someone/AIStation/tar.gz/refs/tags/v0.13.0")
+        gh = FakeGitHub(["v0.9.0", TAG, "v0.12.3", "nightly", f"{TAG}-rc1"], archive())
+        self.assertEqual(update.hub_fetch("someone/AIStation", gh), f"the hub fetched {TAG}")
+        self.assertEqual(gh.urls[1], f"https://codeload.github.com/someone/AIStation/tar.gz/refs/tags/{TAG}")
         o = update.offer()
-        self.assertEqual((o["version"], o["name"]), ("0.13.0", "AIStation-v0.13.0.tar.gz"))
-        self.assertEqual(update.hub_fetch("someone/AIStation", gh), "the hub already has v0.13.0")
+        self.assertEqual((o["version"], o["name"]), (NEW, f"AIStation-{TAG}.tar.gz"))
+        self.assertEqual(update.hub_fetch("someone/AIStation", gh), f"the hub already has {TAG}")
         self.assertEqual(len(gh.urls), 3)                               # asked for tags, didn't download again
 
     def test_bad_release_is_not_offered(self):
-        with self.assertRaisesRegex(update.UpdateError, "its tag says v0.13.0"):
-            update.hub_fetch("someone/AIStation", FakeGitHub(["v0.13.0"], archive(version="0.12.0")))
+        with self.assertRaisesRegex(update.UpdateError, f"its tag says {TAG}"):
+            update.hub_fetch("someone/AIStation", FakeGitHub([TAG], archive(version="0.12.0")))
         self.assertEqual(update.offer(), {})
         self.assertEqual(list(update.HUB_DIR.glob("*.part")), [])
 
@@ -138,13 +142,13 @@ class Hub(Base):
 
 class Install(Base):
     def offer(self, data=None):
-        update.hub_fetch("someone/AIStation", FakeGitHub(["v0.13.0"], data or archive()))
+        update.hub_fetch("someone/AIStation", FakeGitHub([TAG], data or archive()))
 
     def test_installs_keeps_data_backs_up_and_restarts(self):
         self.offer()
         restarted = []
         note = update.node_check(update.LocalHub(), self.root, restart=lambda: restarted.append(1))
-        self.assertIn("installed 0.13.0 (was", note)
+        self.assertIn(f"installed {NEW} (was", note)
         self.assertEqual((self.root / "aistationd.py").read_text(), "print('new daemon')\n")
         self.assertTrue((self.root / "aistation" / "new_module.py").is_file())
         self.assertEqual((self.root / "state" / "secret").read_text(), "keep me")       # data untouched
@@ -154,7 +158,7 @@ class Install(Base):
         backup = next(update.BACKUPS.glob("update-*"))
         self.assertEqual((backup / "aistationd.py").read_text(), "print('old daemon')\n")
         self.assertEqual(restarted, [1])
-        self.assertEqual(update.status()["latest"], "0.13.0")
+        self.assertEqual(update.status()["latest"], NEW)
         self.assertFalse((update.MINE / "new").exists())
 
     def test_a_file_the_previous_release_had_is_removed(self):
@@ -197,7 +201,7 @@ class Install(Base):
 
 class Api(Base):
     def test_over_the_lan(self):
-        update.hub_fetch("someone/AIStation", FakeGitHub(["v0.13.0"], archive()))
+        update.hub_fetch("someone/AIStation", FakeGitHub([TAG], archive()))
         secret = b"ab" * 32
         roles.set_setting("roles", ["hub"])
         node = daemon.Node(jobs=False, hub=object())
@@ -207,9 +211,9 @@ class Api(Base):
         self.addCleanup(srv.shutdown)
         c = NodeClient("127.0.0.1", srv.server_address[1], secret=secret)
         o = c.update_info()
-        self.assertEqual(o["version"], "0.13.0")
+        self.assertEqual(o["version"], NEW)
         restarted = []
-        self.assertIn("installed 0.13.0", update.node_check(c, self.root, restart=lambda: restarted.append(1)))
+        self.assertIn(f"installed {NEW}", update.node_check(c, self.root, restart=lambda: restarted.append(1)))
         self.assertEqual(restarted, [1])
         with self.assertRaises(Exception):
             c.update_download(dict(o, name="../../secret"), self.d / "x")
