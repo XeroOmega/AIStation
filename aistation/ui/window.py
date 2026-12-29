@@ -336,7 +336,7 @@ class Window(Adw.ApplicationWindow):
 
     def _fill(self, r):
         self.models, gpu, cpu, use, err = r
-        msg = f"This machine's Ollama didn't answer ({err}); its models can't be listed" if err else None
+        msg = ollama_down_text(err) if err else None
         if msg and msg != self._last_err:
             self.toast(msg)
         self._last_err = msg
@@ -345,6 +345,16 @@ class Window(Adw.ApplicationWindow):
                 t.fill(gpu, cpu, use)
             except Exception as e:             # one tab failing mustn't leave the others empty
                 self.error(f"{t.title}: {e}")
+
+
+def ollama_down_text(err):
+    """Why this machine's models can't be listed, and what to do (image / voice jobs don't need Ollama)."""
+    import shutil
+    if not shutil.which("ollama"):
+        return ("Ollama isn't installed here, so this machine has no helper models (image and voice jobs don't "
+                "need it)")
+    return (f"This machine's Ollama isn't answering ({err}): start it with  sudo systemctl start ollama  "
+            "(image and voice jobs don't need it)")
 
 
 class App(Adw.Application):

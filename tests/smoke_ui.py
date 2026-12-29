@@ -95,6 +95,8 @@ def main():
         w = state["win"]
         try:
             if n == 1:
+                w.error = lambda e: errors.append(f"the window reported an error: {e}")   # toasts were unseen
+                w._fill(([], [], [], {}, None))               # every tab's fill(), as the window's refresh does
                 for t in w.tabs:                                  # show every tab once
                     w.stack.set_visible_child_name(t.key)
                 from aistation import update as _upd

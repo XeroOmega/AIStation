@@ -99,6 +99,10 @@ class SettingsTab:
             self.refresh()
         return True
 
+    def fill(self, gpu, cpu, use):
+        """The window's refresh (every tab has one): the page re-reads its own settings."""
+        self.refresh()
+
     def refresh(self):
         s = update.status()
         dev = (update.ROOT / ".git").exists()
