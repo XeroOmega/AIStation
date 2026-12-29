@@ -171,8 +171,7 @@ class Window(Adw.ApplicationWindow):
         """The 'Who's using AIStation?' dialog: pick a profile, type its PIN (or choose one the first time)."""
         ps = profiles.all_profiles()
         if not ps:
-            self.toast("No profiles yet: add one with  aistationd.py --profile-add NAME --home MACHINE")
-            return
+            return self.add_person()
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         names = Gtk.DropDown(model=Gtk.StringList.new([p["name"] for p in ps]))
         pin = Gtk.PasswordEntry(show_peek_icon=True, placeholder_text="PIN")
@@ -189,11 +188,14 @@ class Window(Adw.ApplicationWindow):
             box.append(w)
         d = Adw.AlertDialog(heading="Who's using AIStation?", extra_child=box)
         d.add_response("cancel", "Cancel")
+        d.add_response("add", "Add a person…")
         d.add_response("ok", "Use this profile")
         d.set_default_response("ok")
         d.set_close_response("cancel")
 
         def answer(_d, r):
+            if r == "add":
+                return GLib.idle_add(lambda: self.add_person() and False)
             if r != "ok":
                 return
             p, typed = ps[names.get_selected()], pin.get_text()
@@ -206,6 +208,46 @@ class Window(Adw.ApplicationWindow):
                 return GLib.idle_add(lambda: self.pick_profile(str(e)) and False)
             self.use_profile(profiles.get(p["id"]))
             self.sync_profiles()
+        d.connect("response", answer)
+        d.present(self)
+
+    def add_person(self, why="", name_text=""):
+        """A new profile for someone using AIStation on this machine: a name and their own PIN (typed twice).
+        Its home is this machine (where their projects live). Profiles sync to every machine through the hub."""
+        import socket
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        name = Gtk.Entry(placeholder_text="Name (e.g. Sam)", text=name_text)
+        pin = Gtk.PasswordEntry(show_peek_icon=True, placeholder_text="Their PIN (4-8 digits)")
+        again = Gtk.PasswordEntry(show_peek_icon=True, placeholder_text="The PIN again")
+        home = socket.gethostname()
+        hint = Gtk.Label(xalign=0, wrap=True, label=why or f"Home machine: {home} (where their projects live). "
+                                                            "The person types their own PIN.")
+        hint.add_css_class("dim-label")
+        for w in (name, pin, again, hint):
+            box.append(w)
+        again.connect("activate", lambda *_: d.response("ok"))
+        d = Adw.AlertDialog(heading="Add a person", extra_child=box)
+        d.add_response("cancel", "Cancel")
+        d.add_response("ok", "Add")
+        d.set_default_response("ok")
+        d.set_close_response("cancel")
+
+        def answer(_d, r):
+            if r != "ok":
+                return
+            n, a, b = name.get_text().strip(), pin.get_text(), again.get_text()
+            if a != b:
+                return GLib.idle_add(lambda: self.add_person("The two PINs differ: type them again", n) and False)
+            if not profiles.PIN_RE.match(a):          # checked BEFORE the profile exists (no half-made one)
+                return GLib.idle_add(lambda: self.add_person("A PIN is 4 to 8 digits", n) and False)
+            try:
+                p = profiles.add(n, home)
+                profiles.set_pin(p["id"], a)
+            except (ValueError, PermissionError) as e:
+                return GLib.idle_add(lambda: self.add_person(str(e), n) and False)
+            self.use_profile(profiles.get(p["id"]))
+            self.toast(f"Added {p['name']} (home {home})")
+            self.sync_profiles()                       # spreads it; settles the commander on a fresh install
         d.connect("response", answer)
         d.present(self)
 

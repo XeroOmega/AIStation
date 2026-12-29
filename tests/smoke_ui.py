@@ -97,6 +97,13 @@ def main():
             if n == 1:
                 for t in w.tabs:                                  # show every tab once
                     w.stack.set_visible_child_name(t.key)
+                for opener, title in ((w.pick_profile, "Who's using AIStation?"), (w.add_person, "Add a person")):
+                    opener()                                      # the profile dialogs build and open
+                    dlg = w.get_visible_dialog()
+                    if dlg is None or dlg.get_heading() != title:
+                        errors.append(f"the {title!r} dialog didn't open")
+                    if dlg is not None:
+                        dlg.force_close()
             elif n == 2:
                 term = next(t for t in w.tabs if t.key == "terminal")
                 w.stack.set_visible_child_name("terminal")      # as when typing in it (a hidden VTE is put off)

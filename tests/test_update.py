@@ -161,6 +161,17 @@ class Install(Base):
         self.assertEqual(update.status()["latest"], NEW)
         self.assertFalse((update.MINE / "new").exists())
 
+    def test_the_result_is_recorded_before_the_restart(self):
+        """2026-12-29: the restart came first, killed the daemon, and --update waited for a note never written."""
+        self.offer()
+        seen = []
+        update.node_check(update.LocalHub(), self.root, restart=lambda: seen.append(update.status()))
+        self.assertEqual(seen[0]["installed"], NEW)
+        self.assertIn(f"installed {NEW}", seen[0]["note"])
+        roles.set_setting("auto_update", False)                          # a next round that installs nothing
+        update.node_check(update.LocalHub(), self.root, restart=lambda: None)
+        self.assertNotIn("installed", update.status())
+
     def test_a_file_the_previous_release_had_is_removed(self):
         update.MINE.mkdir(parents=True)
         (update.MINE / "manifest.json").write_text(json.dumps(["aistation/dropped.py", "state/secret"]))

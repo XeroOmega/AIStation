@@ -54,8 +54,9 @@ Done. Last step: give this machine the SAME secret as your other one (by hand or
                          python3 "$DIR/aistationd.py" --find
 Optional, to use this machine's models from the others:  sudo "$DIR/setup/ollama-lan.sh" on   (README)
 
-Your profile (on your first machine): the first profile that sets a PIN becomes the COMMANDER, the only person
-who decides the helpers' rules and training setup (machines joining later take the commander from the hub):
+Your profile: in the app, Who? > Add a person… (each person adds their own, with their own PIN). On your first
+machine the first profile with a PIN becomes the COMMANDER, the only person who decides the helpers' rules and
+training setup (machines joining later take the commander from the hub). Or from a shell:
   python3 "$DIR/aistationd.py" --profile-add YOURNAME --home $(hostname)
   python3 "$DIR/aistationd.py" --profile-pin YOURNAME
 Then set up a project's helper rules + VISION.md:  python3 "$DIR/aistationd.py" --kit PROJECT_FOLDER   (README)

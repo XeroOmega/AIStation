@@ -375,13 +375,21 @@ def main():
         except NodeError as e:
             print(f"this machine's aistationd didn't answer ({e}); is it running?", file=sys.stderr)
             return 1
-        for _ in range(120):                       # GitHub + a download can take a while
+        print("checking (the hub may ask GitHub and download first)...", flush=True)
+        for i in range(300):                       # GitHub + a download + an install can take a while
             time.sleep(1)
             s = update.status()
             if s.get("at") != before:
                 break
-        s = update.status()
-        print(f"AIStation {s['version']}; newest: {s.get('latest') or '?'}; {s.get('note', 'no result yet')}")
+            if i and i % 15 == 0:
+                print(f"  still checking ({i} s)...", flush=True)
+        else:
+            print("no answer after 5 min: the check goes on in the background; see Settings or run --update again")
+            return 1
+        print(f"AIStation {s.get('installed') or s['version']}; newest: {s.get('latest') or '?'}; "
+              f"{s.get('note', 'no result yet')}")
+        if s.get("installed"):
+            print("the daemon restarts itself now to use it (a few seconds)")
         return 0
 
     if a.idle_watch:

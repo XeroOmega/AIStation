@@ -47,6 +47,7 @@ class JobType:
         job calls it: check() also runs on the hub and on the asking machine, which don't have the files."""
         self.name, self.slot, self.tool, self.check, self.build = name, slot, tool, check, build
         self.progress = progress or (lambda line: None)
+        self.progress_params = (progress is not None and progress.__code__.co_argcount >= 2)   # (line, params)
         self.vram_mib = vram_mib
         self.inputs = inputs or {}
         self.stall_s = stall_s
@@ -193,14 +194,16 @@ def _build_image(p, out, tools):
             "-b", str(p["count"]), "--offload-to-cpu", "-o", str(pathlib.Path(out) / f"image-{p['seed']}-%d.png")]
 
 
-def _progress_image(line):
-    """sd-cli draws a bar per pass; the job's progress is the sampling bar's step (the text encoder and the VAE are
-    quick). A batch of n images: each one's bar counts as 1/n."""
+def _progress_image(line, params=None):
+    """sd-cli draws a bar per pass; only the SAMPLING bar (its total = the steps asked for) is the job's progress:
+    another bar comes first (measured 2026-12-29: "100%" before sampling began)."""
     m = _SD_PROGRESS.search(line)
     if not m:
         return None
     i, n = int(m.group(1)), int(m.group(2))
-    return int(100 * i / n) if n else None
+    if not n or (params and n != params.get("steps")):
+        return None
+    return int(100 * i / n)
 
 
 def _check_checksum(p):
@@ -218,9 +221,10 @@ TYPES = {
                         _progress_pct, inputs={"file": 20 * 10 ** 9}),
     # M12: a voice take -> cleaned take-clean.wav + an ACX report (ffmpeg only, no AI). The raw take is kept.
     "take": JobType("take", "light", "ffmpeg", _check_take, _build_take, _progress_pct, inputs={"audio": 8 * 10 ** 9}),
-    # M10: a picture from a prompt (Z-Image-Turbo, 8 steps). vram_mib: a first guess (weights wait in RAM,
-    # --offload-to-cpu): measure on the real card and correct it. Loading 11 GB of weights can be quiet a while.
-    "image": JobType("image", "gpu", "sd-cli", _check_image, _build_image, _progress_image, vram_mib=6000,
+    # M10: a picture from a prompt (Z-Image-Turbo, 8 steps). vram_mib: MEASURED on an RTX 3060 12 GB (1344x768,
+    # --offload-to-cpu, 2026-12-29): peak 7971 MiB with the desktop's 741 -> 7230 for the job, + 600 margin.
+    # Loading 11 GB of weights can be quiet a while.
+    "image": JobType("image", "gpu", "sd-cli", _check_image, _build_image, _progress_image, vram_mib=7800,
                      stall_s=900, ready=_image_ready),
 }
 
@@ -560,7 +564,7 @@ class Jobs:
             for line in p.stdout:
                 seen[0] = time.monotonic()
                 log.write(line)
-                pct = jt.progress(line.strip())
+                pct = jt.progress(line.strip(), job["params"]) if jt.progress_params else jt.progress(line.strip())
                 if pct is not None and pct != last and 0 <= pct <= 100:
                     last = pct
                     took = time.monotonic() - t_start

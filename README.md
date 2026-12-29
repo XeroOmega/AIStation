@@ -91,6 +91,10 @@ change the rules: a helper refuses, says that only the commander and the auditor
 - Choose the auditor: `python3 aistationd.py --auditor NAME` (the commander's PIN; an AI or a person, default
   Claude). Then `--kit-all`, so every project's rules name the new auditor.
 
+In the app: **Who?** (top left) > **Add a person…**: a name and a PIN typed twice; the person's home is the machine
+they add it on, and it syncs to every machine through the hub. Everyone adds their own (their PIN is theirs).
+The same from a shell:
+
 ```
 python3 aistationd.py --profile-add YOURNAME --home $(hostname)    # your profile
 python3 aistationd.py --profile-pin YOURNAME                       # its PIN: you are now the commander

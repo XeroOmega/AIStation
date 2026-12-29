@@ -83,6 +83,7 @@ def status():
 
 def _status(**kw):
     s = status()
+    s.pop("installed", None)                       # only the round that installed says so
     s.update(kw, checked=time.strftime("%Y-%m-%d %H:%M"), at=time.time())
     MINE.mkdir(parents=True, exist_ok=True)
     tmp = MINE / "status.json.tmp"
@@ -234,9 +235,10 @@ def why_not(root=ROOT, busy=lambda: None):
     return f"busy: {b}; tried again later" if b else None
 
 
-def install(archive, version, root=ROOT, restart=None):
+def install(archive, version, root=ROOT):
     """Unpacks + compiles the release in state/updates/new/, backs up what it replaces, copies it over the code,
-    removes files the PREVIOUS release had and this one dropped, then restarts. Returns a short note."""
+    removes files the PREVIOUS release had and this one dropped. Returns a short note. The caller restarts the
+    daemon AFTER recording the result (a restart first would kill this process before it could say so)."""
     files = check_archive(archive, version)
     new = MINE / "new"
     shutil.rmtree(new, ignore_errors=True)
@@ -281,7 +283,6 @@ def install(archive, version, root=ROOT, restart=None):
     shutil.rmtree(new, ignore_errors=True)
     team.log(f"update: installed {version} over {__version__} ({len(rels)} files, {len(gone)} removed; "
              f"backup {backup.name})")
-    (restart or restart_daemon)()
     return f"installed {version} (was {__version__}); the old files are in state/backups/{backup.name}"
 
 
@@ -311,13 +312,14 @@ def node_check(client, root=ROOT, busy=lambda: None, restart=None):
         for old in MINE.glob("AIStation-v*.tar.gz*"):
             old.unlink(missing_ok=True)
         path = client.update_download(o, MINE)
-        note = install(path, o["version"], root, restart)
+        note = install(path, o["version"], root)
         path.unlink(missing_ok=True)
     except Exception as e:
         _status(latest=o["version"], note=f"installing {o['version']} failed: {e}")
         team.log(f"update: installing {o['version']} failed: {e}")
         return f"installing {o['version']} failed: {e}"
-    _status(latest=o["version"], note=note)
+    _status(latest=o["version"], note=note, installed=o["version"])     # recorded first ...
+    (restart or restart_daemon)()                                       # ... then the restart
     return note
 
 

@@ -25,6 +25,7 @@ prompt = pathlib.Path(opt("--prompt-file")).read_text()
 assert "-p" not in a and "--prompt" not in a                  # never on the command line
 steps, n = int(opt("--steps")), int(opt("-b"))
 sys.stdout.write("[INFO ] loading weights\n")
+sys.stdout.write("\r  |=| 1/1 - 2.10s/it\n")              # the bar that comes before sampling
 for i in range(1, steps + 1):
     sys.stdout.write(f"\r  |{'=' * i}{' ' * (steps - i)}| {i}/{steps} - 1.20s/it - ETA 0:00:0{steps - i}")
     sys.stdout.flush()
@@ -57,8 +58,10 @@ class Params(unittest.TestCase):
         IMG.check({"prompt": "x"})
 
     def test_progress(self):
-        self.assertEqual(IMG.progress("|=====     | 5/8 - 1.20s/it - ETA 0:00:04"), 62)
-        self.assertEqual(IMG.progress("  |==========|  8/8 - 1.20s/it"), 100)
+        self.assertEqual(IMG.progress("|=====     | 5/8 - 1.20s/it - ETA 0:00:04", {"steps": 8}), 62)
+        self.assertEqual(IMG.progress("  |==========|  8/8 - 1.20s/it", {"steps": 8}), 100)
+        self.assertIsNone(IMG.progress("  |=|  1/1 - 2.10s/it", {"steps": 8}))      # another pass's bar
+        self.assertTrue(IMG.progress_params)
         self.assertIsNone(IMG.progress("[INFO ] loading weights"))
         self.assertIsNone(IMG.progress("Weights ready"))
 
