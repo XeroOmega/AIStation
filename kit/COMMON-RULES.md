@@ -76,6 +76,9 @@ say which rule.
 - L20. In code: check the input's TYPE and validate it BEFORE asking "is it empty?" (a list filtered after the check
   can still be empty; a JSON file can hold a list or a number). A test named for a case must exercise it: an empty
   `pass` test is a missing test, say so. (Learnt 2026-12-29: a median that crashed on bad stored values.)
+- L21. When a task names functions, classes or variables, first quote each one's own `def` / `class` / assignment
+  line with its number. One you can't find is "not found": never describe something nearby with a similar topic
+  instead. (Learnt 2026-12-29: "the update poke" described from an old docstring; poke_nodes was never read.)
 
 ## After every task (every time)
 - Write ONE log record, plus one `bug` record per bug and one `find` record per new discovery. File name:

@@ -33,7 +33,14 @@ Every machine comes to the newest **tagged release** by itself:
   the LAN, signed like every other request.
 - Every machine asks the hub every 30 minutes and installs a newer version **when it has no job running or
   queued**: downloaded and checksummed, unpacked and compiled first, then copied over the code; the replaced files
-  go to `state/backups/update-<old version>-<time>/`, and the daemon restarts itself. Restart the app to use it.
+  go to `state/backups/update-<old version>-<time>/`, and the daemon restarts itself.
+- Right after the hub fetches a release it tells every machine that's awake to check **now** (not in up to 30
+  minutes). A machine takes that only from its own hub (`--hub`); anyone else is refused ("only this machine's hub
+  can say an update is ready"). The check is the usual one. A machine that's asleep isn't woken for it: it updates
+  at its next check.
+- An open app window keeps the code it started with: a banner says "AIStation X is installed (this window is still
+  Y)" with **Restart AIStation**. It never restarts by itself, because that would close the sessions in the Terminal
+  and OpenCode tabs.
 - Never touched: `state/` (settings, secret, profiles, results), `.ai/` and other local notes.
 - Not updated automatically: a git checkout, or a machine where Settings > "Install updates automatically" is off.
 - Now, instead of waiting: Settings > Check now, or `python3 aistationd.py --update`.
@@ -300,6 +307,18 @@ machine to be woken:
 4. `sudo loginctl enable-linger $USER` (install.sh does it), so aistationd answers after a wake with nobody logged in.
 
 Waking from suspend works best; from fully off (S5) it depends on the board.
+
+**Someone comes back while it works for another machine.** If a person was away (no keyboard or mouse for 2
+minutes) while another machine's job ran here, and then touches it, a full-screen card opens: "This machine is
+working for <who>", each job with its progress and about how long is left. Someone already at the machine when the
+work arrives isn't interrupted; it shows once per busy spell, and closes by itself when the work is done.
+- **Let it finish**: the card goes, the work goes on (Esc does the same).
+- **Stop all work now** (asks first): every job here is cancelled and its asker is told "stopped by <machine>'s user
+  (they needed the machine)", the models are unloaded, the machine no longer counts as woken for work, then the
+  screen locks so the person can sign in as themselves (COSMIC has no "switch user"). Only the machine itself can do
+  this; a request from another one is refused.
+The time left comes from the progress so far, or before any progress shows, from the job type's typical run time
+(the middle of its last 10 runs). Needs a Wayland desktop that reports idle time (COSMIC does).
 
 ## Roadmap
 
