@@ -291,11 +291,14 @@ Each job is one fixed, checked program call; the hub sends it to a machine with 
 | Type | Role | Slot | What it does | Set up on that machine |
 |---|---|---|---|---|
 | `image` | image | GPU | A picture from a prompt: Z-Image-Turbo (Apache-2.0) through stable-diffusion.cpp's `sd-cli`, 8 steps, 256-1536 px, 1-4 images, a seed you can reuse | `setup/image-tools.sh` (about 12 GB; NVIDIA GPU) |
+| `story`, `story-draft`, `story-review` | story | GPU | A story from a prompt (`words`, default 1500); a premise + characters + scene outline + opening scene; a review of a text you give (`--input text=FILE`, optional notes as the prompt). The model is the machine's own choice; it's unloaded when the job ends | an Ollama model installed there (e.g. one with a long context), then `python3 aistationd.py --story-model NAME` and the story role |
 | `take` | voice | light | A voice take cleaned up, ACX-checked, and compared with its script | `setup/voice-tools.sh` |
 | `checksum`, `selftest` | any | light / CPU | Checks the path between machines | nothing |
 
 ```
 python3 aistationd.py --ask image --params '{"prompt": "a lighthouse at dusk, oil painting", "width": 1344, "height": 768}'
+python3 aistationd.py --ask story --params '{"prompt": "a fox who keeps a lighthouse", "words": 1200}'
+python3 aistationd.py --ask story-review --input text=chapter1.md --params '{"prompt": "is the pacing right?"}'
 ```
 
 ## Power

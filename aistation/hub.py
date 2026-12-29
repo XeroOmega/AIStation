@@ -29,7 +29,7 @@ ID_RE = re.compile(r"^hub_[0-9a-f]{16}$")
 FINAL = ("done", "failed", "cancelled", "lost")
 # which role a machine needs for each job type (None: any machine that runs AI)
 JOB_ROLE = {"selftest": None, "checksum": None, "image": "image", "video": "video", "transcribe": "voice",
-            "take": "voice", "story": "story"}
+            "take": "voice", "story": "story", "story-draft": "story", "story-review": "story"}
 WAKE_LEASE_MIN = 10              # after a wake: holds the machine up until its job starts (M18 "ai-wake")
 
 

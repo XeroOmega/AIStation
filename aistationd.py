@@ -76,6 +76,8 @@ def main():
     p.add_argument("--workspace", metavar="DIR", help="the project whose helpers the Team tab manages "
                                                        "('' = AIStation's own folder)")
     p.add_argument("--hub", metavar="HOST", help="the hub machine requests go to (its LAN IP or name; '' for none)")
+    p.add_argument("--story-model", metavar="NAME", help="the Ollama model this machine's story jobs use (one "
+                   "installed here, e.g. one made with a long context); \"\" turns story jobs off here")
     p.add_argument("--roles", metavar="LIST", help="set this machine's roles, e.g. image,video or hub "
                                                      f"(choices: {', '.join(roles.ROLES)}; '' for none)")
     a = p.parse_args()
@@ -271,6 +273,22 @@ def main():
         up = a.hub and NodeClient(a.hub, a.port, secret=b"").ping()
         print(f"hub: {a.hub or 'none (requests run from this machine)'}" +
               (f" ({'answers' if up else 'does NOT answer now'})" if a.hub else ""))
+        return 0
+
+    if a.story_model is not None:
+        name = a.story_model.strip()
+        if name:
+            try:
+                have = {m["name"] for m in ollama_api.models(ollama_api.GPU)}
+            except Exception as e:
+                print(f"this machine's Ollama didn't answer ({e}): can't check {name}", file=sys.stderr)
+                return 1
+            if name not in have:
+                print(f"{name} isn't installed here; installed: {', '.join(sorted(have)) or 'none'}", file=sys.stderr)
+                return 1
+        roles.set_setting("story_model", name or None)
+        print(f"story model: {name or 'none (story jobs off here)'}" +
+              ("" if "story" in roles.roles() else "; this machine doesn't have the story role yet (--roles)"))
         return 0
 
     if a.roles is not None:

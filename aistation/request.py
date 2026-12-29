@@ -24,10 +24,13 @@ KEYWORDS = (("video", ("video", "clip", "animation", "animate", "movie")),
             ("image", ("image", "picture", "photo", "drawing", "draw", "paint", "art", "icon", "sprite", "logo")),
             ("take", ("take", "takes", "narration", "audiobook", "acx", "voice-over", "voiceover")),
             ("transcribe", ("transcribe", "transcript", "subtitles", "speech to text", "recording")),
-            ("story", ("story", "chapter", "draft", "write a", "poem")),
+            ("story-review", ("review", "critique", "feedback on", "proofread")),
+            ("story-draft", ("draft", "outline", "plan a story", "plot")),
+            ("story", ("story", "chapter", "write a", "poem")),
             ("selftest", ("selftest", "self-test", "test the system", "test aistation")))
 # which setting carries the words for each type
-TEXT_PARAM = {"selftest": "text", "image": "prompt", "video": "prompt", "story": "prompt"}
+TEXT_PARAM = {"selftest": "text", "image": "prompt", "video": "prompt", "story": "prompt", "story-draft": "prompt",
+              "story-review": "prompt"}
 
 
 def guess_type(text):

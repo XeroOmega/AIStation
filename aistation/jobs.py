@@ -206,6 +206,116 @@ def _progress_image(line, params=None):
     return int(100 * i / n)
 
 
+# ---------- story jobs: write / draft / review, with this machine's story model (setting "story_model") ----------
+# The model is the host's choice (it offers only what it has set up), e.g. a gpt-oss with its context baked in.
+# The job talks to this machine's own GPU Ollama (127.0.0.1) and unloads the model when done (keep_alive 0).
+STORY_MODES = {
+    "story": ("story.md", "You are a fiction writer. Write the complete story the user asks for, about {words} words, "
+                          "in Markdown, starting with its title. Reply with the story only."),
+    "story-draft": ("draft.md", "You are a fiction writer planning a story. From the user's idea write, in Markdown: "
+                                "a one-paragraph premise, the main characters (a line each), a scene-by-scene "
+                                "outline, then a first draft of the opening scene (about {words} words)."),
+    "story-review": ("review.md", "You are a story editor. Review the text the user gives: what works, what doesn't "
+                                  "(quote the lines), and concrete changes, in order of importance; end with a short "
+                                  "verdict. About {words} words, in Markdown. Follow the user's notes if any."),
+}
+
+_STORY = r"""
+import json, pathlib, sys, time, urllib.request
+host, req_path, out = sys.argv[1], sys.argv[2], sys.argv[3]
+req = json.loads(pathlib.Path(req_path).read_text())
+words = req.pop("_words")
+body = json.dumps(req).encode()
+r = urllib.request.urlopen(urllib.request.Request(host + "/api/chat", body, {"Content-Type": "application/json"}),
+                           timeout=3600)
+text, thought, last = [], 0, time.monotonic()
+print("progress 0", flush=True)
+for line in r:
+    if not line.strip():
+        continue
+    d = json.loads(line)
+    if d.get("error"):
+        sys.exit("the model said: " + str(d["error"]))
+    m = d.get("message") or {}
+    if m.get("thinking"):
+        thought += 1
+        if time.monotonic() - last > 20:              # thinking first (gpt-oss): show life, never "stalled"
+            print(f"thinking ({thought} pieces)", flush=True)
+            last = time.monotonic()
+    if m.get("content"):
+        text.append(m["content"])
+        n = len("".join(text).split())
+        if time.monotonic() - last > 5:
+            print(f"progress {min(99, int(100 * n / max(words, 1)))}", flush=True)
+            last = time.monotonic()
+    if d.get("done"):
+        break
+story = "".join(text).strip()
+if not story:
+    sys.exit("the model wrote nothing (only thinking?): try again, or a smaller word count")
+pathlib.Path(out).write_text(story + "\n")
+print(f"wrote {len(story.split())} words", flush=True)
+print("progress 100", flush=True)
+"""
+
+
+def story_model():
+    return roles.setting("story_model")
+
+
+def _story_ready():
+    m = story_model()
+    if not m:
+        return ("no story model is set on this machine: python3 aistationd.py --story-model NAME (an Ollama model "
+                "installed here)")
+    from . import ollama_api
+    try:
+        names = {x["name"] for x in ollama_api.models(ollama_api.GPU)}
+    except Exception as e:
+        return f"this machine's Ollama didn't answer ({e})"
+    if m not in names:
+        return f"the story model {m} isn't installed in this machine's Ollama (ollama list)"
+    return None
+
+
+def _check_story(kind):
+    def check(p):
+        prompt = p.get("prompt", "")
+        need = kind != "story-review"
+        if not isinstance(prompt, str) or len(prompt) > 8000 or (need and not prompt.strip()):
+            raise ValueError("a story job needs a prompt (what to write, up to 8000 characters)" if need else
+                             "notes for the review are text, up to 8000 characters")
+        words = p.get("words", 600 if kind == "story-review" else 1500)
+        if not isinstance(words, int) or isinstance(words, bool) or not 100 <= words <= 8000:
+            raise ValueError("words must be 100 to 8000")
+        return {"prompt": prompt.strip(), "words": words}
+    return check
+
+
+def _build_story(kind):
+    def build(p, out, tools):
+        from . import ollama_api
+        name, system = STORY_MODES[kind]
+        user = p["prompt"]
+        if kind == "story-review":
+            text = pathlib.Path(p["_inputs"]["text"]).read_text(errors="replace")
+            user = (f"Notes: {user}\n\n" if user else "") + "The text to review:\n\n" + text
+        req = {"model": story_model(), "stream": True, "keep_alive": 0, "_words": p["words"],
+               "messages": [{"role": "system", "content": system.format(words=p["words"])},
+                            {"role": "user", "content": user}]}
+        path = pathlib.Path(out).parent / "story-request.json"   # the text never goes on a command line
+        path.write_text(json.dumps(req))
+        return [sys.executable, "-c", _STORY, ollama_api.GPU, str(path), str(pathlib.Path(out) / name)]
+    return build
+
+
+def _story_type(kind):
+    # GPU slot: the model runs in this machine's GPU Ollama. vram_mib 0: not measured; Ollama fits the model itself
+    # (partly in RAM if the card is small). Thinking can be quiet a while: stall after 15 min of nothing.
+    return JobType(kind, "gpu", "ollama", _check_story(kind), _build_story(kind), _progress_pct, stall_s=900,
+                   ready=_story_ready, inputs={"text": 2 * 10 ** 6} if kind == "story-review" else None)
+
+
 def _check_checksum(p):
     return {}
 
@@ -226,6 +336,10 @@ TYPES = {
     # Loading 11 GB of weights can be quiet a while.
     "image": JobType("image", "gpu", "sd-cli", _check_image, _build_image, _progress_image, vram_mib=7800,
                      stall_s=900, ready=_image_ready),
+    # Stories: write, plan + opening draft, review a text (the "story" role; the model: setting "story_model").
+    "story": _story_type("story"),
+    "story-draft": _story_type("story-draft"),
+    "story-review": _story_type("story-review"),
 }
 
 

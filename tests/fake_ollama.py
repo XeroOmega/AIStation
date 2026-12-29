@@ -59,6 +59,14 @@ class FakeOllama:
                     p = "\n".join(f"{k} {v}" for k, v in b["parameters"].items())
                     fake.models[b["model"]] = {"size": 1, "parameters": p}
                     return self._send(None, lines=[{"status": "success"}])
+                if self.path == "/api/chat":                     # native chat, streamed (story jobs)
+                    if b.get("model") not in fake.models:
+                        return self._send({"error": f"model '{b.get('model')}' not found"}, 404)
+                    words = ("Once upon a time " + b["messages"][-1]["content"]).split(" ")
+                    lines = [{"message": {"role": "assistant", "thinking": "planning"}, "done": False}]
+                    lines += [{"message": {"role": "assistant", "content": w + " "}, "done": False} for w in words]
+                    return self._send(None, lines=lines + [{"message": {"role": "assistant", "content": ""},
+                                                            "done": True}])
                 if self.path == "/v1/chat/completions":         # the OpenAI-style chat (M20)
                     if b.get("model") not in fake.models:
                         return self._send({"error": {"message": f"model {b.get('model')!r} not found"}}, 404)
