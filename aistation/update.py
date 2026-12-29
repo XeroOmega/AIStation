@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -68,6 +69,15 @@ def repo(root=ROOT):
 
 def auto_on():
     return roles.setting("auto_update") is not False
+
+
+def installed_version(root=ROOT):
+    """The version of the code on disk now (a running app may still be the one before an update), or None."""
+    try:
+        m = re.search(r'^__version__ = "([^"]+)"', (root / "aistation" / "__init__.py").read_text(), re.M)
+    except OSError:
+        return None
+    return m.group(1) if m else None
 
 
 def status():
@@ -177,6 +187,27 @@ def offered_file(name):
     if not o or name != o.get("name"):
         raise KeyError(name)
     return HUB_DIR / o["name"]
+
+
+def poke_nodes(peers, client_fn):
+    """Hub, after fetching a new release: tells every known machine that's awake to check now (asleep ones don't
+    answer and get it at their next check). Never wakes a machine for it. Returns the names that took the poke."""
+    took, threads, lock = [], [], threading.Lock()
+
+    def one(n):
+        try:
+            client_fn(n).update_poke()
+            with lock:
+                took.append(n.get("name") or n["host"])
+        except Exception as e:                     # asleep, an old version without the poke, or refused
+            team.log(f"update: couldn't tell {n.get('name') or n['host']} ({e})")
+    for n in peers:
+        t = threading.Thread(target=one, args=(n,), daemon=True)
+        t.start()
+        threads.append(t)
+    for t in threads:
+        t.join(10)
+    return sorted(took)
 
 
 def hub_fetch(repo_name=None, opener=_open):

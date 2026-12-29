@@ -469,7 +469,11 @@ def main():
             if "hub" in roles.roles() and (now or time.monotonic() - upd["hub_at"] > update.HUB_EVERY):
                 upd["hub_at"] = time.monotonic()
                 try:
-                    team.log(f"update: {update.hub_fetch()}")
+                    note = update.hub_fetch()
+                    team.log(f"update: {note}")
+                    if note.startswith("the hub fetched"):   # tell the awake machines now (not in up to 30 min)
+                        told = update.poke_nodes(nodes.load(), lambda n: NodeClient(n["host"], n.get("port", a.port)))
+                        team.log(f"update: told {', '.join(told) or 'no machine (none awake)'} to check now")
                 except update.UpdateError as e:
                     # e.g. GitHub's archive answers 404 for a few seconds after a tag is pushed: try again at the
                     # next round (30 min), not in 6 hours

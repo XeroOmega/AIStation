@@ -97,6 +97,13 @@ def main():
             if n == 1:
                 for t in w.tabs:                                  # show every tab once
                     w.stack.set_visible_child_name(t.key)
+                from aistation import update as _upd
+                real_iv, _upd.installed_version = _upd.installed_version, lambda: "99.0.0"
+                w._check_updated()                                # a release installed while the app ran
+                _upd.installed_version = real_iv
+                if not (w.updated.get_revealed() and "99.0.0" in w.updated.get_title()):
+                    errors.append("the 'restart to use the update' banner didn't show")
+                w.updated.set_revealed(False)
                 for opener, title in ((w.pick_profile, "Who's using AIStation?"), (w.add_person, "Add a person")):
                     opener()                                      # the profile dialogs build and open
                     dlg = w.get_visible_dialog()

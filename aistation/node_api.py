@@ -166,6 +166,9 @@ class NodeClient:
     def work_stop(self):
         return self._call("POST", "/v1/work/stop", {})
 
+    def update_poke(self):
+        return self._call("POST", "/v1/update/poke", {}, timeout=5)
+
     def update_now(self):
         return self._call("POST", "/v1/update/now", {})
 

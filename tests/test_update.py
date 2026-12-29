@@ -230,5 +230,52 @@ class Api(Base):
             c.update_download(dict(o, name="../../secret"), self.d / "x")
 
 
+class Installed(unittest.TestCase):
+    def test_reads_the_version_on_disk(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as t:
+            root = pathlib.Path(t)
+            self.assertIsNone(update.installed_version(root))
+            (root / "aistation").mkdir()
+            (root / "aistation" / "__init__.py").write_text('"""x"""\n__version__ = "9.8.7"\n')
+            self.assertEqual(update.installed_version(root), "9.8.7")
+        self.assertEqual(update.installed_version(), __version__)
+
+
+class Poke(Base):
+    def serve(self, node):
+        secret = b"ab" * 32
+        srv = daemon.make_server("127.0.0.1", 0, secret, node, allow=lambda ip: True)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return NodeClient("127.0.0.1", srv.server_address[1], secret=secret)
+
+    def test_the_hub_pokes_and_the_node_checks_now(self):
+        checked = threading.Event()
+        node = daemon.Node(jobs=False)
+        node.update_check = lambda **kw: checked.set()
+        roles.set_setting("hub", "127.0.0.1")              # the poke comes from this machine's hub
+        c = self.serve(node)
+        peers = [{"name": "pc1", "host": "127.0.0.1"}, {"name": "asleep", "host": "192.168.1.99"}]
+
+        class Asleep:
+            def update_poke(self):
+                raise OSError("timed out")
+        took = update.poke_nodes(peers, lambda n: c if n["name"] == "pc1" else Asleep())
+        self.assertEqual(took, ["pc1"])                    # the asleep one is skipped, never woken
+        self.assertTrue(checked.wait(5))
+
+    def test_only_its_own_hub_may_poke(self):
+        node = daemon.Node(jobs=False)
+        node.update_check = lambda **kw: self.fail("checked on a stranger's poke")
+        roles.set_setting("hub", "192.168.1.250")
+        with self.assertRaisesRegex(daemon.ApiError, "only this machine's hub"):
+            node.update_poke({}, "192.168.1.30")
+        roles.set_setting("hub", "")
+        with self.assertRaisesRegex(daemon.ApiError, "only this machine's hub"):
+            node.update_poke({}, "127.0.0.1")              # no hub set: nobody may
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -301,6 +301,23 @@ class Node:
         _t.Thread(target=self.update_check, kwargs={"now": True}, daemon=True, name="aistation-update-now").start()
         return {"started": True}
 
+    def update_poke(self, body, who):
+        """The hub, just after it fetched a new release: check now instead of in up to 30 min. Only this machine's own
+        hub may poke (state/config.json "hub"); the check itself is the usual one (verified, installs when idle)."""
+        from .request import hub_host
+        host = hub_host()
+        try:
+            ok = host is not None and who == lan.resolve_lan(host)
+        except RuntimeError:
+            ok = False
+        if not ok:
+            raise ApiError(403, "only this machine's hub can say an update is ready")
+        if self.update_check is None:
+            raise ApiError(503, "this daemon doesn't run update checks")
+        import threading as _t
+        _t.Thread(target=self.update_check, daemon=True, name="aistation-update-poke").start()
+        return {"started": True}
+
     def job_file(self, body, who):
         name = body.get("name")
         try:
@@ -430,6 +447,7 @@ def make_server(bind, port, secret, node=None, allow=lan.is_lan):
               ("POST", "/v1/update/info"): node.update_info,
               ("POST", "/v1/update/file"): node.update_file,
               ("POST", "/v1/update/now"): node.update_now,
+              ("POST", "/v1/update/poke"): node.update_poke,
               ("POST", "/v1/work"): node.work,
               ("POST", "/v1/work/stop"): node.work_stop}
 

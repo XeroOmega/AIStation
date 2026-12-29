@@ -27,6 +27,8 @@ class Window(Adw.ApplicationWindow):
         self.toasts = Adw.ToastOverlay()
         self.banner = Adw.Banner(title="Team changed. OpenCode reloads its config on save; if a helper still uses "
                                        "the old model, run /reload in OpenCode.")
+        self.updated = Adw.Banner(button_label="Restart AIStation")   # a newer release was installed meanwhile
+        self.updated.connect("button-clicked", lambda *_: self.restart_app())
         self.stack = Adw.ViewStack()
         header = Adw.HeaderBar()
         self.switcher = Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE)
@@ -49,6 +51,7 @@ class Window(Adw.ApplicationWindow):
         self.status.add_css_class("dim-label")
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(self.updated)
         box.append(self.banner)
         box.append(self.status)
         box.append(self.stack)
@@ -275,7 +278,24 @@ class Window(Adw.ApplicationWindow):
 
     def _tick(self):
         self._status()
+        self._check_updated()
         return True
+
+    def _check_updated(self):
+        """The daemon installs releases by itself; this window still runs the code it started with: offer a restart
+        (never automatic: it would close the Terminal and OpenCode tabs' sessions)."""
+        from .. import __version__, update
+        new = update.installed_version()
+        if new and new != __version__ and not self.updated.get_revealed():
+            self.updated.set_title(f"AIStation {new} is installed (this window is still {__version__}). Restarting "
+                                   "closes the Terminal and OpenCode tabs' sessions.")
+            self.updated.set_revealed(True)
+
+    def restart_app(self):
+        import os
+        import sys
+        script = str(pathlib.Path(__file__).resolve().parent.parent.parent / "aistation.py")
+        os.execv(sys.executable, [sys.executable, script])
 
     def _status(self):
         """Checked off the UI thread: a down Ollama takes up to 3 s to answer."""
