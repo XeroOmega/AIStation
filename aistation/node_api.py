@@ -160,6 +160,24 @@ class NodeClient:
         return self.download(None, {k: offer[k] for k in ("name", "size", "sha256")}, folder, timeout=120,
                              endpoint="/v1/update/file")
 
+    def chat_stream(self, body):
+        """POST /v1/chat, signed: the open reply (read it as it comes; use it in a `with`). ChatError if refused."""
+        from .lanmodels import ChatError, WAIT_MAX_S
+        data = json.dumps(body).encode()
+        headers = {"Content-Type": "application/json", **lan.sign(self.secret, "POST", "/v1/chat", data)}
+        req = urllib.request.Request(self._url("/v1/chat"), data, headers, method="POST")
+        try:
+            return _open(req, timeout=WAIT_MAX_S + 60)
+        except urllib.error.HTTPError as e:
+            try:
+                err = json.load(e).get("error", e.reason)
+                text = err.get("message") if isinstance(err, dict) else str(err)
+            except Exception:
+                text = str(e.reason)
+            raise ChatError(e.code, text) from None
+        except (urllib.error.URLError, OSError) as e:
+            raise ChatError(502, f"{self.host}:{self.port} didn't answer ({getattr(e, 'reason', e)})") from None
+
     def work(self):
         return self._call("POST", "/v1/work", {})
 

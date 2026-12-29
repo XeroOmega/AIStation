@@ -79,6 +79,9 @@ say which rule.
 - L21. When a task names functions, classes or variables, first quote each one's own `def` / `class` / assignment
   line with its number. One you can't find is "not found": never describe something nearby with a similar topic
   instead. (Learnt 2026-12-29: "the update poke" described from an old docstring; poke_nodes was never read.)
+- L22. Each numbered question's answer starts with that question copied word for word. Never rename, merge or
+  replace a question; one you couldn't answer from a page you opened says "not found" ("general knowledge" is not
+  a source). (Learnt 2026-12-29: three questions on OpenCode/Ollama answered as three other questions.)
 
 ## After every task (every time)
 - Write ONE log record, plus one `bug` record per bug and one `find` record per new discovery. File name:

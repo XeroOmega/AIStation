@@ -90,6 +90,7 @@ class Node:
         self.update_check = None             # set by aistationd (update round), for /v1/update/now
         self.watch = None                    # set by aistationd: the desktop's idle watch (working-mode card)
         self.card_note = "no card yet"       # set by aistationd's card watch: what it last decided
+        self.chat_waits = {}                 # M20: other machines' model requests waiting for a slot here (why)
         self.slot_locks = {"gpu": threading.Lock(), "cpu": threading.Lock()}
         if jobs is True:
             from . import jobs as jobs_mod
@@ -256,7 +257,7 @@ class Node:
                         "eta_s": j.get("eta_s"), "started": j.get("started"),
                         "for": dest.get("profile") or dest.get("node") or j.get("from") or "someone",
                         "from_here": dest.get("node") == me})
-        return {"host": me, "jobs": out, "card": self.card_note,
+        return {"host": me, "jobs": out, "card": self.card_note, "model_waits": sorted(self.chat_waits.values()),
                 "desktop": self.watch.state() if self.watch is not None else {"error": "no idle watch (power off?)"}}
 
     def work_stop(self, body, who):
@@ -278,6 +279,20 @@ class Node:
             self.power.woken_for_work = False
         team.log(f"work: the user here stopped all work ({len(stopped)} job(s))")
         return {"stopped": stopped}
+
+    # ---------- M20: this machine's models, used from another one ----------
+    def chat(self, body, who):
+        """POST /v1/chat: an OpenAI-style chat with a model installed here (never downloads one)."""
+        from . import lanmodels
+        try:
+            return lanmodels.host_chat(self, body, who)
+        except lanmodels.ChatError as e:
+            raise ApiError(e.code, str(e)) from None
+
+    def chat_local(self, body, who):
+        """The same as chat(), for this machine's own model address (lanmodels raises ChatError itself)."""
+        from . import lanmodels
+        return lanmodels.host_chat(self, body, who)
 
     def update_info(self, body, who):
         """Hub: the newest release it has from GitHub, for the LAN ({} if none)."""
@@ -379,6 +394,8 @@ class Node:
         return {"boot": self.jobs.boot, "busy": self.jobs.busy_slots(), "types": sorted(TYPES)}
 
     def models(self):
+        if not any(roles.caps().values()):            # the hub (caps 0) runs no AI: it offers no models
+            return []
         return api.models(self.hosts["gpu"])
 
     def loaded(self):
@@ -452,7 +469,8 @@ def make_server(bind, port, secret, node=None, allow=lan.is_lan):
               ("POST", "/v1/update/now"): node.update_now,
               ("POST", "/v1/update/poke"): node.update_poke,
               ("POST", "/v1/work"): node.work,
-              ("POST", "/v1/work/stop"): node.work_stop}
+              ("POST", "/v1/work/stop"): node.work_stop,
+              ("POST", "/v1/chat"): node.chat}
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "aistationd/1"
@@ -532,6 +550,9 @@ def make_server(bind, port, secret, node=None, allow=lan.is_lan):
                 out = route(body, who)
                 if isinstance(out, FileReply):
                     return self._send_file(out.path)
+                from .lanmodels import StreamReply, send_stream
+                if isinstance(out, StreamReply):
+                    return send_stream(self, out)
                 return self._send(200, out)
             except ApiError as e:
                 return self._send(e.code, {"error": str(e)})

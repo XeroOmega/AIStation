@@ -59,6 +59,24 @@ class FakeOllama:
                     p = "\n".join(f"{k} {v}" for k, v in b["parameters"].items())
                     fake.models[b["model"]] = {"size": 1, "parameters": p}
                     return self._send(None, lines=[{"status": "success"}])
+                if self.path == "/v1/chat/completions":         # the OpenAI-style chat (M20)
+                    if b.get("model") not in fake.models:
+                        return self._send({"error": {"message": f"model {b.get('model')!r} not found"}}, 404)
+                    text = "echo: " + b["messages"][-1]["content"]
+                    if not b.get("stream"):
+                        return self._send({"object": "chat.completion", "model": b["model"],
+                                           "choices": [{"index": 0, "message": {"role": "assistant",
+                                                                                "content": text}}]})
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    for word in text.split(" "):
+                        chunk = {"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {
+                            "content": word + " "}}]}
+                        self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.close_connection = True
+                    return
                 if self.path == "/api/show":
                     m = fake.models.get(b["model"])
                     return self._send({"parameters": m["parameters"]} if m else {"error": "not found"},

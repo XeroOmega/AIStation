@@ -247,7 +247,28 @@ python3 ~/dev/AIStation/aistationd.py --info <other machine's IP>        # from 
 
 Ports: 11500/tcp (API) and 11501/udp (Find). `python3 aistationd.py --find` lists the nodes that answer.
 
-### Using a machine's models from another one: Ollama on the LAN
+### Every model on the LAN, for everyone
+
+Everyone can use any model installed on their own machine, and the models other machines already have set up.
+Another machine's models are only *used*: never downloaded, made or deleted from afar ("qwen3:8b isn't installed
+on pc2 (other machines can only use what's already set up there)").
+
+- OpenCode gets one provider, **AIStation (every machine's models)**, with models named `<machine>/<model>`
+  (e.g. `pc2/qwen3:8b`). AIStation adds that one entry to `~/.config/opencode/opencode.json` (OpenCode V2's
+  `providers`, with model discovery) and touches nothing else there; OpenCode reads the model list itself, every 10
+  minutes. The list comes from every machine on the LAN with the same secret; one that's asleep shows the models it
+  had last time. The hub isn't listed: it runs no AI. (A config with comments, `opencode.jsonc`, is never
+  rewritten: add the entry by hand, see `aistation/lanmodels.py` `opencode_entry`.)
+- Behind it is this machine's own address `http://127.0.0.1:11502/v1` (OpenAI-style; it listens on this machine
+  only). A request for another machine's model goes daemon to daemon, signed like every other request: no Ollama
+  is ever opened to the LAN for it, so `ollama-lan.sh` below isn't needed.
+- An asleep machine is woken first (Wake-on-LAN), and stays awake while it answers.
+- The host's own work comes first: while a job runs on that slot (e.g. an image) or another model is loaded there,
+  the request **waits** (up to 30 minutes) and says why ("waiting: pc2's GPU is running job ..."), also in
+  `python3 aistationd.py --work pc2`. A model whose name ends in `-cpu` runs on that machine's CPU Ollama.
+- Uninstalling the background service removes the provider entry again.
+
+### Using a machine's models from another one: Ollama on the LAN (direct, no AIStation in between)
 
 By default Ollama only listens on 127.0.0.1, so other machines can load models there (through aistationd) but not
 use them. To use them (e.g. an OpenCode provider pointing at `http://192.168.1.30:11434/v1`), on THAT machine:

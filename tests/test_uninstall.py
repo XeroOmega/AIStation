@@ -29,6 +29,7 @@ class Uninstall(unittest.TestCase):
         patches = [mock.patch.object(uninstall, "ROOT", self.root), mock.patch.object(uninstall, "UNIT", unit),
                    mock.patch.object(uninstall, "LAUNCHERS", [app]), mock.patch.object(uninstall, "HOME", self.home),
                    mock.patch.object(team, "STATE", self.root / "state"),
+                   mock.patch.object(team, "CONFIG", self.home / ".config/opencode/opencode.json"),
                    mock.patch.object(team, "LOG", d / "actions.log")]
         for p in patches:
             p.start()
@@ -66,7 +67,14 @@ class Uninstall(unittest.TestCase):
         self.assertIn(f"The code is still in {self.root}", note)
 
     def test_only_some_parts(self):
+        import json
+        oc = team.CONFIG
+        oc.parent.mkdir(parents=True)
+        oc.write_text(json.dumps({"$schema": "x", "provider": {"ollama": {"models": {"helper-gemma4": {}}}},
+                                  "providers": {"other": {}, "aistation": {"package": "x"}}}))
         note = uninstall.run(["daemon"], lambda s: None, self.runner)
+        self.assertEqual(json.loads(oc.read_text()), {"$schema": "x", "provider": {"ollama": {"models": {
+            "helper-gemma4": {}}}}, "providers": {"other": {}}})        # exactly the "aistation" entry went
         self.assertTrue((self.root / "state" / "secret").exists())
         self.assertIn("Kept: the helper models AIStation made (helper-...); system changes; settings and data", note)
         self.assertEqual(uninstall.run([], print, self.runner), "nothing chosen: nothing removed")

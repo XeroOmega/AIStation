@@ -21,7 +21,8 @@ PARTS = ("models", "system", "daemon", "state")
 LABELS = {"models": "the helper models AIStation made (helper-...)",
           "system": "system changes: the suspend rule, the Ollama LAN setup, the CPU Ollama service (asks for "
                     "your password)",
-          "daemon": "the background service (aistationd) and the app-menu launcher",
+          "daemon": "the background service (aistationd), the app-menu launcher, and OpenCode's \"aistation\" "
+                    "provider (every LAN model; it needs the service)",
           "state": "settings and data: config, secret, profiles on this machine, job results, logs"}
 HOME = pathlib.Path.home()
 UNIT = HOME / ".config/systemd/user/aistationd.service"
@@ -88,6 +89,9 @@ def remove_daemon(say, runner=_run):
             say(f"daemon: removed {p}")
     runner(["systemctl", "--user", "daemon-reload"], 60)
     runner(["update-desktop-database", str(HOME / ".local/share/applications")], 60)
+    from . import lanmodels
+    if lanmodels.remove_opencode():
+        say(f"daemon: removed the \"aistation\" provider from {team.CONFIG}")
     say("daemon: aistationd stopped and removed")
 
 
@@ -119,7 +123,7 @@ def run(parts, say=print, runner=_run):
     if left:
         note += " Kept: " + "; ".join(left) + "."
     note += (f" Your projects' files were not touched. Left as they are (yours, maybe used elsewhere): your SSH key,"
-             f" the model entries in OpenCode's config, linger, the apt packages. The code is still in {ROOT}:"
+             f" the helper entries in OpenCode's config, linger, the apt packages. The code is still in {ROOT}:"
              f" delete that folder to finish.")
     say(note)
     return note

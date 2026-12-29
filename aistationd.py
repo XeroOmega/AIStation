@@ -547,26 +547,48 @@ def main():
     if not a.no_power:
         threading.Thread(target=card_watch, daemon=True, name="aistation-card").start()
 
-    if router:
-        def finder():                     # the hub learns the LAN's machines itself (no app needed on it)
-            time.sleep(30)
-            while True:
-                try:
-                    got = nodes.learn(nodes.discover(secret, timeout=2))
-                    if got:
-                        team.log(f"nodes: the hub now knows {', '.join(got)}")
-                except Exception as e:
-                    team.log(f"nodes: finding machines failed: {e}")
-                time.sleep(600)
-        threading.Thread(target=finder, daemon=True, name="aistation-finder").start()
+    from aistation import lanmodels
+
+    def local_models():
+        if not any(roles.caps().values()):
+            return []
+        try:
+            return [m["name"] for m in ollama_api.models()]
+        except Exception:                 # this machine's Ollama is down / not installed: none of its own
+            return []
+    catalog = lanmodels.Catalog(local_models)
+
+    def finder():
+        """Every machine learns the LAN's machines (signed discovery) and keeps OpenCode's list of every model
+        on the LAN (M20) up to date."""
+        time.sleep(30)
+        while True:
+            try:
+                got = nodes.learn(nodes.discover(secret, timeout=2))
+                if got:
+                    team.log(f"nodes: now knows {', '.join(got)}")
+            except Exception as e:
+                team.log(f"nodes: finding machines failed: {e}")
+            try:
+                lanmodels.write_opencode()        # once; OpenCode then reads the list itself (discovery)
+            except Exception as e:
+                team.log(f"models: updating OpenCode's list failed: {e}")
+            time.sleep(600)
+    threading.Thread(target=finder, daemon=True, name="aistation-finder").start()
+    try:
+        msrv = lanmodels.make_proxy(catalog, node.chat_local)
+        threading.Thread(target=msrv.serve_forever, daemon=True, name="aistation-models").start()
+        models_at = f", every LAN model on 127.0.0.1:{lanmodels.PROXY_PORT}"
+    except OSError as e:
+        models_at = f", NO model address ({lanmodels.PROXY_PORT}: {e})"
     srv = daemon.make_server(a.bind, a.port, secret, node)
     try:
         nodes.serve_discovery(secret, node.facts, bind=a.bind)
         disc = f", discovery on udp {nodes.DISCOVERY_PORT}"
     except OSError as e:
         disc = f", NO discovery (udp {nodes.DISCOVERY_PORT}: {e})"
-    team.log(f"aistationd: started on {a.bind}:{a.port}{disc}")
-    print(f"aistationd on {a.bind}:{a.port} (LAN addresses only){disc}", flush=True)
+    team.log(f"aistationd: started on {a.bind}:{a.port}{disc}{models_at}")
+    print(f"aistationd on {a.bind}:{a.port} (LAN addresses only){disc}{models_at}", flush=True)
     def stop(*_):
         raise KeyboardInterrupt           # systemctl stop: leave serve_forever and clean up below
     signal.signal(signal.SIGTERM, stop)
