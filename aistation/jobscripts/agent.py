@@ -18,7 +18,7 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
-from aistation import agent, agent_pair, runner_chat  # noqa: E402
+from aistation import agent, agent_pair, citecheck, runner_chat  # noqa: E402
 
 
 def collect(work, out):
@@ -32,6 +32,15 @@ def collect(work, out):
                 shutil.copyfile(f, out / name)
                 names.append(name)
     return names
+
+
+def cites(project, result, out):
+    """The citation check of the final answer and every record that came back (2026-12-30)."""
+    text = (result.get("answer") or "") + "\n" + "\n".join(
+        (out / n).read_text(errors="replace") for n in result.get("files", []) if n.startswith("record-"))
+    c = citecheck.check(project, text)
+    result["citations"] = {"checked": c["checked"], "wrong": c["wrong"]}
+    return citecheck.summary(c)
 
 
 def report(log, result):
@@ -67,8 +76,10 @@ def main(argv=None):
                        log_path=str(log), out=str(work))
     r["wall_s"] = round(time.time() - t, 1)
     r["files"] = collect(work, out)
+    said = cites(a.project_dir, r, out)
     (out / "result.json").write_text(json.dumps(r, indent=1))
-    (out / "report.md").write_text(report(log, r))
+    (out / "report.md").write_text(report(log, r) + "\n## Citation check\n\n" + said + "\n")
+    print(f"agent job: {said.splitlines()[0]}", flush=True)
     print(f"agent job: {'done' if r.get('ok') else 'stopped'}: {r.get('stopped')}; {r.get('steps')} steps, "
           f"{r['wall_s']} s; files: {', '.join(r['files']) or 'none'}", flush=True)
     return 0 if r.get("ok") else 1
@@ -101,6 +112,7 @@ def pair(a):
     if r.get("diff"):
         (out / "final.diff").write_text(r["diff"])
         r["files"].append("final.diff")
+    said = cites(a.project_dir, r, out)
     (out / "result.json").write_text(json.dumps(r, indent=1, default=str))
     lines = [f"# Pair report\n\n{'APPROVED' if r.get('ok') else 'NOT approved'}: {r.get('stopped')} | rounds "
              f"{r.get('rounds')} | {r['wall_s']} s\n\n## Rounds"]
@@ -108,7 +120,7 @@ def pair(a):
         lines.append(f"- round {h.get('round')}: check {'passed' if h.get('passed') else 'FAILED'}, "
                      f"{'approved' if h.get('approve') else 'not approved'}" +
                      "".join(f"\n  - {f}" for f in h.get("findings") or []))
-    lines.append("\n## Final diff\n\n```diff\n" + (r.get("diff") or "(none)") + "\n```\n\nEach role run: NN-<role>.md.")
+    lines.append("\n## Final diff\n\n```diff\n" + (r.get("diff") or "(none)") + "\n```\n\nEach role run: NN-<role>.md.\n\n## Citation check\n\n" + said)
     (out / "report.md").write_text("\n".join(lines) + "\n")
     print(f"agent job: {'APPROVED' if r.get('ok') else 'not approved'}: {r.get('stopped')}; files: "
           f"{', '.join(r['files']) or 'none'}", flush=True)

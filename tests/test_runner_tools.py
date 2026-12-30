@@ -134,6 +134,23 @@ class WriteRecord(Base):
         self.refused(self.t.write_record(self.NAME, 7), "text")
 
 
+class Citations(Base):                                         # 2026-12-30: the first agent job's record
+    def test_wrong_citations_are_refused_twice_then_kept_with_the_check(self):
+        good = 'src/a.py:3 "three"'
+        bad = 'src/a.py:2 "three"'
+        self.assertTrue(self.t.write_record("20261230-1200_find_a.md", good)["ok"])
+        for n in (1, 2):
+            r = self.t.write_record(f"20261230-1200_find_b{n}.md", bad)
+            self.refused(r, "the quote is not at src/a.py:2: it is at line 3")
+            self.assertIn("Nothing was saved", r["reason"])
+        r = self.t.write_record("20261230-1200_find_b3.md", bad)
+        self.assertTrue(r["ok"])
+        self.assertIn("still wrong", r["note"])
+        saved = (self.root / ".ai" / "records" / "builder" / "20261230-1200_find_b3.md").read_text()
+        self.assertIn("> - src/a.py:2", saved)
+        self.assertFalse((self.root / ".ai" / "records" / "builder" / "20261230-1200_find_b1.md").exists())
+
+
 class ProposeDiff(Base):
     DIFF = "--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-one\n+uno\n"
 

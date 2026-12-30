@@ -8,7 +8,9 @@ import os
 import re
 from pathlib import Path
 
-from . import diffcheck
+from . import citecheck, diffcheck
+
+CITE_TRIES = 2                                 # records refused for wrong citations before one is kept as is
 
 MAX_LINES = 400
 TOOLS = ("read", "grep", "glob", "write_record", "propose_diff")
@@ -186,16 +188,27 @@ class Tools:
                                            f"YYYYMMDD-HHMM_<log|bug|find>_<short-title>.md (time may be 'notime'): "
                                            f"{_name_fault(name)}"}
         target = Path(self.out) / ".ai" / "records" / self.agent / name
-        target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             return {"ok": False, "reason": f"the record {name} already exists: records are new files only, "
                                            f"pick another name (add -2, -3)"}
+        cites = citecheck.check(self.base, text)       # 2026-12-30: right quotes, wrong line numbers
+        note = None
+        if not cites["ok"]:
+            self.cite_refusals = getattr(self, "cite_refusals", 0) + 1
+            if self.cite_refusals <= CITE_TRIES:
+                return {"ok": False, "reason": citecheck.summary(cites) + "\nNothing was saved: fix these "
+                                                                        "citations (read the lines again) and write the record again."}
+            text = text.rstrip("\n") + "\n\n> AIStation's citation check (still wrong after "  \
+                f"{CITE_TRIES} tries; the reviewer decides):\n" + "".join(
+                    f"> - {w['cite'][:120]}: {w['reason']}\n" for w in cites["wrong"])
+            note = f"saved, but {len(cites['wrong'])} citation(s) are still wrong: the check's result is in the record"
+        target.parent.mkdir(parents=True, exist_ok=True)
         try:
             target.write_text(text, encoding="utf-8")
         except Exception as e:
             return {"ok": False, "reason": f"write_record failed: {e}"}
         rel = target.relative_to(self.out).as_posix()
-        return {"ok": True, "path": rel}
+        return {"ok": True, "path": rel, **({"note": note} if note else {})}
 
     def propose_diff(self, text):
         """Store a unified diff proposal, never applied: only one that applies to the project's files (checked in
