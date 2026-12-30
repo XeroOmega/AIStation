@@ -1,0 +1,118 @@
+"""M23 step 2: the runner's real model call (tests by Claude, 2026-12-30; the module is the model's)."""
+import io
+import json
+import os
+import sys
+import unittest
+import urllib.error
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from aistation import runner_chat as rc  # noqa: E402
+
+
+class Reply:
+    def __init__(self, body):
+        self.body = body if isinstance(body, bytes) else json.dumps(body).encode()
+
+    def read(self, *a):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class Opener:
+    def __init__(self, answer):
+        self.answer, self.requests = answer, []
+
+    def __call__(self, req, timeout=None):
+        self.requests.append((req, timeout))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return Reply(self.answer)
+
+
+MSG = [{"role": "user", "content": "hi"}]
+SPECS = [{"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}}]
+
+
+class Request(unittest.TestCase):
+    def test_the_request(self):
+        o = Opener({"choices": [{"message": {"role": "assistant", "content": "yo"}}]})
+        chat = rc.make_chat("pc1/gpt-oss", base_url="http://h:1/v1/", timeout=42, opener=o)
+        chat(MSG, SPECS)
+        req, timeout = o.requests[0]
+        self.assertEqual((req.full_url, req.get_method(), timeout), ("http://h:1/v1/chat/completions", "POST", 42))
+        self.assertEqual(req.get_header("Content-type"), "application/json")
+        self.assertEqual(json.loads(req.data.decode("utf-8")),
+                         {"model": "pc1/gpt-oss", "messages": MSG, "stream": False, "tools": SPECS})
+
+    def test_no_tools_key_without_specs(self):
+        o = Opener({"choices": [{"message": {"content": "x"}}]})
+        rc.make_chat("m", opener=o)(MSG, [])
+        body = json.loads(o.requests[0][0].data)
+        self.assertNotIn("tools", body)
+        self.assertEqual(o.requests[0][0].full_url, rc.BASE + "/chat/completions")
+        self.assertEqual(rc.BASE, "http://127.0.0.1:11502/v1")
+
+    def test_a_model_is_needed(self):
+        for bad in ("", None, 5):
+            with self.assertRaises(ValueError):
+                rc.make_chat(bad)
+
+
+class Answer(unittest.TestCase):
+    def test_plain_answer(self):
+        o = Opener({"choices": [{"message": {"role": "assistant", "content": "done", "tool_calls": []}}],
+                    "usage": {"total_tokens": 12}})
+        self.assertEqual(rc.make_chat("m", opener=o)(MSG, SPECS),
+                         {"role": "assistant", "content": "done", "usage": {"total_tokens": 12}})
+
+    def test_tool_calls_with_dict_arguments(self):
+        call = {"id": "c1", "type": "function", "function": {"name": "read", "arguments": {"path": "a.py"}}}
+        keep = {"id": "c2", "type": "function", "function": {"name": "glob", "arguments": '{"pattern": "*"}'}}
+        o = Opener({"choices": [{"message": {"content": None, "tool_calls": [call, keep]}}], "usage": "n/a"})
+        r = rc.make_chat("m", opener=o)(MSG, SPECS)
+        self.assertEqual(r["tool_calls"][0]["function"]["arguments"], '{"path": "a.py"}')
+        self.assertEqual(r["tool_calls"][1]["function"]["arguments"], '{"pattern": "*"}')
+        self.assertEqual((r["role"], r["content"]), ("assistant", None))
+        self.assertNotIn("usage", r)                                      # not a dict: left out
+
+
+class Failures(unittest.TestCase):
+    def http(self, code, body):
+        return urllib.error.HTTPError("http://h/v1/chat/completions", code, "x", {}, io.BytesIO(body))
+
+    def fails(self, answer, start):
+        with self.assertRaises(rc.ChatFailed) as e:
+            rc.make_chat("m", base_url="http://h/v1", opener=Opener(answer))(MSG, SPECS)
+        self.assertTrue(str(e.exception).startswith(start), str(e.exception))
+        self.assertIsInstance(e.exception, RuntimeError)
+        return str(e.exception)
+
+    def test_http_error_with_a_message(self):
+        self.assertEqual(self.fails(self.http(409, json.dumps({"error": {"message": "the GPU is busy"}}).encode()),
+                                    "the model server answered 409"), "the model server answered 409: the GPU is busy")
+
+    def test_http_error_with_text(self):
+        msg = self.fails(self.http(500, b"boom" * 200), "the model server answered 500: boom")
+        self.assertLessEqual(len(msg), len("the model server answered 500: ") + 300)
+
+    def test_unreachable(self):
+        msg = self.fails(urllib.error.URLError("Connection refused"), "can't reach the model server at http://h/v1")
+        self.assertIn("Connection refused", msg)
+
+    def test_a_timeout_says_so(self):                                   # Claude's review, round 4
+        self.assertEqual(self.fails(TimeoutError("timed out"), "the model server did not answer"),
+                         "the model server did not answer within 600 s")
+
+    def test_unreadable_answers(self):
+        for bad in (b"not json", {"choices": []}, {"choices": ["x"]}, {"choices": [{"text": "x"}]}, {"nothing": 1}, [1, 2]):
+            self.fails(bad, "the model server's answer could not be read")
+
+
+if __name__ == "__main__":
+    unittest.main()
