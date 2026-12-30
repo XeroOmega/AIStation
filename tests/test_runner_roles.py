@@ -27,11 +27,20 @@ def role(**head):
     return "\n".join(lines) + "\n"
 
 
+class Requires(unittest.TestCase):                                  # 2026-12-30
+    def test_requires(self):
+        self.assertEqual(rr.parse(role(tools="read, write_record", requires="write_record"))["role"]["requires"],
+                         ["write_record"])
+        r = rr.parse(role(requires="write_record"))
+        self.assertIs(r["ok"], False)
+        self.assertIn("requires 'write_record', but 'write_record' is not one of the role's tools", r["reason"])
+
+
 class Parse(unittest.TestCase):
     def test_the_example(self):
         self.assertEqual(rr.parse(EXAMPLE), {"ok": True, "role": {
             "name": "builder", "slot": "gpu", "tools": ["read", "grep", "glob", "propose_diff", "write_record"],
-            "max_steps": 30, "max_seconds": 900, "max_tokens": 80000,
+            "requires": [], "max_steps": 30, "max_seconds": 900, "max_tokens": 80000,
             "prompt": "You are the builder. Read the task card, ..."}})
 
     def test_defaults_and_blank_lines(self):

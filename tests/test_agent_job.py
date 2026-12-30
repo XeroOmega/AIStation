@@ -198,6 +198,26 @@ class Route(unittest.TestCase):
         self.assertEqual(hub.judge(self.n, self.info, "agent", {"project": "other"}),
                          (None, "pc2 has no project named other"))
 
+    def test_the_survey_names_the_projects(self):                      # 2026-12-30: job_types showed nothing
+        other = dict(self.n, name="pc3", host="192.168.1.31")
+        infos = {"192.168.1.30": self.info, "192.168.1.31": dict(self.info, projects=["web", "game"])}
+
+        class C:
+            def __init__(s, n):
+                s.n = n
+
+            def info(s):
+                return infos[s.n["host"]]
+        with tempfile.TemporaryDirectory() as d:
+            r = hub.Router(store=Path(d) / "hub", nodes_fn=lambda: [self.n, other], client_fn=C).survey(["agent"])
+        self.assertTrue(r["agent"]["ok"])
+        self.assertIn("pc2 is awake with a free GPU (its projects: proj)", r["agent"]["best"])
+        self.assertIn("pc3 is awake with a free GPU (its projects: web, game)", r["agent"]["best"])
+        infos["192.168.1.31"] = dict(self.info, projects=[])
+        with tempfile.TemporaryDirectory() as d:
+            r = hub.Router(store=Path(d) / "hub", nodes_fn=lambda: [other], client_fn=C).survey(["agent"])
+        self.assertEqual(r["agent"]["why_not"], ["pc3 has no projects AIStation knows"])
+
     def test_asleep_by_what_it_had(self):
         self.assertEqual(hub.judge(self.n, None, "agent", {"project": "proj"}),
                          (None, "pc2 is asleep and isn't known to have the project proj"))

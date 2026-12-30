@@ -1,0 +1,102 @@
+"""Citation check (Claude, 2026-12-30): a helper's `file:line "quote"` claims, checked against the real files.
+
+The first real agent job quoted three TODO lines word for word, but gave two of them the wrong line number (the
+line before had a continuation). Checkers, not models, drove every real accuracy gain (decided 2026-12-30), so a
+record's citations are checked here: each `path:N "text"` (or `path:N-M "text"`) must have the text (a quote may be
+cut with "..." and spread over continuation lines) starting on line N (within N..M for a range). A wrong number is
+reported with the line(s) where the text really is. A bare `path:N` (no quote) is only checked to exist.
+"""
+import os
+import re
+
+CITE = re.compile(r"`?(?P<path>[A-Za-z0-9_./-]+\.[A-Za-z0-9]+):(?P<a>\d+)(?:-(?P<b>\d+))?`?"
+                  r"(?:\s*[:\-–]?\s*[\"“](?P<q>[^\"”\n]{4,})[\"”])?")
+WORD = re.compile(r"\S+")
+
+
+def _norm(s):
+    return " ".join(WORD.findall(s))
+
+
+def _find(project, path, cache):
+    """The project file a cited path means: the path itself, else the only file whose path ends with it."""
+    if path in cache:
+        return cache[path]
+    base = os.path.realpath(project)
+    full = os.path.realpath(os.path.join(base, path))
+    hit = None
+    if os.path.commonpath([full, base]) == base and os.path.isfile(full):
+        hit = full
+    else:
+        tail, found = "/" + path.lstrip("./"), []
+        for root, dirs, files in os.walk(base):
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("bin", "obj", "node_modules")]
+            for f in files:
+                p = os.path.join(root, f)
+                if p.endswith(tail):
+                    found.append(p)
+            if len(found) > 1:
+                break
+        hit = found[0] if len(found) == 1 else ("many" if found else None)
+    cache[path] = hit
+    return hit
+
+
+def _starts_at(lines, i, quote):
+    """True if the quote (spaces normalized, cut at a "...") begins inside line i (it may run on over the next)."""
+    q = re.split(r"\.\.\.|…", _norm(quote))[0].strip()
+    head = _norm(lines[i])
+    if not q or not head:
+        return False
+    at = _norm(" ".join(lines[i:i + 6])).find(q)
+    return 0 <= at < len(head)
+
+
+def check(project, text, max_cites=200):
+    """{"checked": n, "wrong": [{"cite", "reason"}], "ok": bool}. Never raises on odd input."""
+    if not isinstance(text, str):
+        return {"checked": 0, "wrong": [], "ok": True}
+    cache, wrong, n = {}, [], 0
+    for m in list(CITE.finditer(text))[:max_cites]:
+        path, a, b, q = m.group("path"), int(m.group("a")), m.group("b"), m.group("q")
+        b = int(b) if b else a
+        f = _find(project, path, cache)
+        cite = m.group(0).strip()
+        if f is None:
+            wrong.append({"cite": cite, "reason": f"{path} is not a file of the project"})
+            n += 1
+            continue
+        if f == "many":
+            wrong.append({"cite": cite, "reason": f"{path} names more than one file: give the path from the "
+                                                  f"project's folder"})
+            n += 1
+            continue
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError as e:
+            wrong.append({"cite": cite, "reason": f"{path} could not be read: {e}"})
+            n += 1
+            continue
+        n += 1
+        if not 1 <= a <= len(lines) or b < a or b > len(lines):
+            wrong.append({"cite": cite, "reason": f"{path} has {len(lines)} lines: line {a if b == a else f'{a}-{b}'} "
+                                                  f"is not in it"})
+            continue
+        if not q:
+            continue
+        if any(_starts_at(lines, i, q) for i in range(a - 1, b)):
+            continue
+        where = [str(i + 1) for i in range(len(lines)) if _starts_at(lines, i, q)][:5]
+        wrong.append({"cite": cite, "reason": (f"the quote is not at {path}:{a if b == a else f'{a}-{b}'}" +
+                                               (f": it is at line {', '.join(where)}" if where else
+                                                ": it is not in the file (quote the words exactly)"))})
+    return {"checked": n, "wrong": wrong, "ok": not wrong}
+
+
+def summary(result):
+    """One readable block for a report / a nudge."""
+    if result["ok"]:
+        return f"citations: {result['checked']} checked, all right"
+    return (f"citations: {result['checked']} checked, {len(result['wrong'])} WRONG:\n" +
+            "\n".join(f"- {w['cite'][:120]}: {w['reason']}" for w in result["wrong"]))

@@ -30,6 +30,11 @@ HELP = {
     "take": ('a voice-acting take cleaned up and checked against ACX audiobook specs. inputs: {"audio": the '
              'recording}. params: {"script": the text read (optional: then missed / changed words are listed)}'),
     "checksum": 'checks a file travels intact. inputs: {"file": any file}. params: {}',
+    "agent": ('a helper role works on a task card in a project on the machine that has it, READ-ONLY there: its diff '
+              'proposals (checked to apply), its record and a report come back here. params: {"project": a project '
+              'name (see below), "card": the task, "role": "builder" (default) or another read-only role, "model": '
+              'optional, "review": optional second role (e.g. "debugger") that reviews each diff as a pair, '
+              '"review_model": optional, "rounds": 1-5 (3)}'),
     "selftest": 'checks AIStation itself. params: {"seconds": 0-120, "text": text}',
 }
 

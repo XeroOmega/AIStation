@@ -112,7 +112,11 @@ def run_role(project: str,
         max_tokens=role["max_tokens"],
         log_path=log_path,
         clock=clock,
+        requires=role.get("requires") or [],
     )
+    missing = [t for t in role.get("requires") or [] if t not in {e.get("tool") for e in tools.log if e.get("ok")}]
+    if missing:
+        run_res["missing"] = missing                   # finished without what the role requires: said plainly
     run_res["role"] = role["name"]
     run_res["calls"] = len(tools.log)
     return run_res

@@ -2,6 +2,7 @@
 name: builder
 slot: gpu
 tools: read, grep, glob, propose_diff, write_record
+requires: write_record
 max_steps: 30
 max_seconds: 900
 max_tokens: 120000

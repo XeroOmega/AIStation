@@ -204,7 +204,18 @@ class Router:
         for jtype in types or sorted(jobs_mod.TYPES):
             best, why_not = None, []
             for n, info in infos:
-                rank, why = judge(n, info, jtype, {})
+                if jtype == "agent":              # judged per machine with its own projects: they're named
+                    have = (info or {}).get("projects") or n.get("projects") or []
+                    rank, why = judge(n, info, jtype, {"project": have[0] if have else None})
+                    if rank is not None:
+                        why += f" (its projects: {', '.join(have)})"
+                        if best is not None:      # every machine that can is listed, not just the best
+                            best = (min(best[0], rank), best[1] + "; " + why)
+                            continue
+                    elif not have:
+                        why = f"{n.get('name') or n['host']} has no projects AIStation knows"
+                else:
+                    rank, why = judge(n, info, jtype, {})
                 if rank is None:
                     why_not.append(why)
                 elif best is None or rank < best[0]:

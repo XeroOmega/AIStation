@@ -114,6 +114,23 @@ class EmptyEnd(unittest.TestCase):                                  # 2026-12-30
         self.assertEqual(runner.run(chat, FakeTools(), "S", "T")["steps"], 1)
 
 
+class Requires(unittest.TestCase):                                  # 2026-12-30: the job's builder skipped its record
+    def test_asked_once_when_a_required_tool_is_missing(self):
+        chat = Chat(say("answer"), say(None, tc("c1", "write_record", '{"name": "n", "text": "t"}')), say("answer 2"))
+        r = runner.run(chat, FakeTools(), "S", "T", requires=["write_record"])
+        self.assertEqual((r["ok"], r["answer"], r["steps"]), (True, "answer 2", 3))
+        self.assertIn("write_record", chat.seen[1][-1]["content"])
+
+    def test_a_refused_call_doesnt_count_and_it_asks_only_once(self):
+        chat = Chat(say(None, tc("c1", "write_record", '{}')), say("answer"), say("still no record"))
+        r = runner.run(chat, FakeTools({"ok": False, "reason": "bad name"}), "S", "T", requires=["write_record"])
+        self.assertEqual((r["ok"], r["answer"], r["steps"]), (True, "still no record", 3))
+
+    def test_done_at_once_when_it_was_used(self):
+        chat = Chat(say(None, tc("c1", "write_record", '{}')), say("answer"))
+        self.assertEqual(runner.run(chat, FakeTools(), "S", "T", requires=["write_record"])["steps"], 2)
+
+
 class Caps(unittest.TestCase):
     def test_step_cap(self):
         chat = Chat(say("working", tc("c", "glob", '{"pattern": "*"}')))

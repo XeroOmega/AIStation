@@ -36,7 +36,7 @@ def parse(text: str) -> Dict[str, Any]:
         return {"ok": False, "reason": "the role has no instructions"}
 
     header: Dict[str, str] = {}
-    allowed_keys = {"name", "slot", "tools", "max_steps", "max_seconds", "max_tokens"}
+    allowed_keys = {"name", "slot", "tools", "requires", "max_steps", "max_seconds", "max_tokens"}
     for line in header_lines:
         if not line.strip():
             continue
@@ -48,7 +48,7 @@ def parse(text: str) -> Dict[str, Any]:
         if key not in allowed_keys:
             return {
                 "ok": False,
-                "reason": f"unknown key '{key}', allowed: name, slot, tools, max_steps, "
+                "reason": f"unknown key '{key}', allowed: name, slot, tools, requires, max_steps, "
                 f"max_seconds, max_tokens",
             }
         header[key] = value
@@ -86,6 +86,12 @@ def parse(text: str) -> Dict[str, Any]:
             return {"ok": False, "reason": f"duplicate tool '{t}' detected"}
         seen.add(t)
 
+    # requires (2026-12-30): tools the role must have used (successfully) before it may finish, e.g. write_record
+    requires = [t.strip() for t in header.get("requires", "").split(",") if t.strip()]
+    for t in requires:
+        if t not in tools:
+            return {"ok": False, "reason": f"requires '{t}', but '{t}' is not one of the role's tools"}
+
     # Validate caps
     limits = {"max_steps": 200, "max_seconds": 21600, "max_tokens": 1000000}
     caps: Dict[str, int] = {}
@@ -113,6 +119,7 @@ def parse(text: str) -> Dict[str, Any]:
         "name": name,
         "slot": slot,
         "tools": tools,
+        "requires": requires,
         "max_steps": caps["max_steps"],
         "max_seconds": caps["max_seconds"],
         "max_tokens": caps["max_tokens"],

@@ -7,6 +7,8 @@ import time
 from typing import Any, Callable, Dict, List, Union
 
 
+REQUIRED_NUDGE = ("Before you finish: your task needs {tools}, which you have not done yet (successfully). Do it now, "
+                  "then give your final answer again.")
 EMPTY_NUDGE = ("Your last reply was empty. Give your final answer now, as text, in exactly the form your instructions "
                "ask for (no tool calls).")
 
@@ -89,8 +91,10 @@ def run(
     max_tokens: int = 60000,
     log_path: Union[str, None] = None,
     clock: Callable[[], float] = time.monotonic,
+    requires: Union[List[str], None] = None,
 ) -> Dict[str, Any]:
-    """Execute the model‑tool interaction loop."""
+    """Execute the model‑tool interaction loop. requires: tools that must have answered ok before the model may
+    finish; a model that stops without them is asked once (it may still end without them: the result says so)."""
     messages: List[Dict[str, Any]] = [
         {"role": "system", "content": system},
         {"role": "user", "content": task},
@@ -100,6 +104,8 @@ def run(
     start_time = clock()
     last_content: str | None = None
     nudged = False
+    used_ok: set = set()                               # tools that answered ok (for `requires`)
+    required_asked = False
     steps = 0
     total_tokens = 0
     stopped = ""
@@ -192,6 +198,8 @@ def run(
             }
             if not result["ok"]:
                 tool_event["reason"] = result["reason"]
+            else:
+                used_ok.add(name)
             _log_event(log_path, start_time, tool_event, clock)
 
         steps += 1
@@ -202,6 +210,14 @@ def run(
                 nudged = True
                 messages.append({"role": "user", "content": EMPTY_NUDGE})
                 _log_event(log_path, start_time, {"event": "nudge", "content": EMPTY_NUDGE}, clock)
+                continue
+            missing = [t for t in (requires or []) if t not in used_ok]
+            if missing and not required_asked:
+                # 2026-12-30: the builder answered right but skipped the record its card and role asked for
+                required_asked = True
+                msg = REQUIRED_NUDGE.format(tools=", ".join(missing))
+                messages.append({"role": "user", "content": msg})
+                _log_event(log_path, start_time, {"event": "nudge", "content": msg}, clock)
                 continue
             stopped = "done"
             ok = True
