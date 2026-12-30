@@ -193,7 +193,16 @@ class Tools:
                                            f"pick another name (add -2, -3)"}
         cites = citecheck.check(self.base, text)       # 2026-12-30: right quotes, wrong line numbers
         note = None
+        before = getattr(self, "cite_count", 0)        # citations in the last REFUSED version
+        if cites["ok"] and cites["checked"] < before and getattr(self, "cite_refusals", 0) < CITE_TRIES:
+            # 2026-12-30: told "it is at line 17", the model DROPPED the item and still wrote "three items"
+            self.cite_refusals += 1
+            return {"ok": False, "reason": f"your refused version had {before} citations, this one has "
+                                           f"{cites['checked']}: fix a wrong citation (the reason gave its right "
+                                           f"line), never drop it. Nothing was saved: write the record again with "
+                                           f"all of them."}
         if not cites["ok"]:
+            self.cite_count = cites["checked"]
             self.cite_refusals = getattr(self, "cite_refusals", 0) + 1
             if self.cite_refusals <= CITE_TRIES:
                 return {"ok": False, "reason": citecheck.summary(cites) + "\nNothing was saved: fix these "

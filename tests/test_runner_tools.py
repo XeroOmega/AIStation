@@ -151,6 +151,18 @@ class Citations(Base):                                         # 2026-12-30: the
         self.assertFalse((self.root / ".ai" / "records" / "builder" / "20261230-1200_find_b1.md").exists())
 
 
+class DroppedCitations(Base):                                  # 2026-12-30: job 3 dropped the cite it was told to fix
+    def test_dropping_a_cite_after_a_refusal_is_refused(self):
+        two_bad = 'src/a.py:3 "three" and src/a.py:3 "four"'
+        self.refused(self.t.write_record("20261230-1200_find_a.md", two_bad), "it is at line 4")
+        r = self.t.write_record("20261230-1200_find_b.md", 'src/a.py:3 "three"')
+        self.refused(r, "your refused version had 2 citations, this one has 1")
+        self.assertTrue(self.t.write_record("20261230-1200_find_c.md", 'src/a.py:3 "three" and src/a.py:4 "four"')["ok"])
+
+    def test_no_refusal_before_means_fewer_is_fine(self):
+        self.assertTrue(self.t.write_record("20261230-1200_find_a.md", 'src/a.py:3 "three"')["ok"])
+
+
 class ProposeDiff(Base):
     DIFF = "--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-one\n+uno\n"
 
