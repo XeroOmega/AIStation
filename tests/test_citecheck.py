@@ -55,6 +55,16 @@ class Check(unittest.TestCase):
                                    "nope.cs is not a file of the project",
                                    "the quote is not at repo/TODO.md:2: it is not in the file (quote the words exactly)"])
 
+    def test_a_file_name_with_spaces(self):                              # 2026-12-30: a story file "<Name> WIP.txt"
+        (self.p / "Team Project WIP.txt").write_text("Prologue\n\nIn a quiet town on the border.\n")
+        r = cc.check(str(self.p), '**Team Project WIP.txt:3** ("In a quiet town on the border.") and '
+                                  'Team Project WIP.txt:1 "Prologue"')
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["checked"], 2)
+        r = cc.check(str(self.p), 'Team Project WIP.txt:1 "In a quiet town"')
+        self.assertEqual(r["wrong"][0]["reason"], "the quote is not at Team Project WIP.txt:1: it is at line 3")
+        self.assertIn("is not a file", cc.check(str(self.p), "Other WIP.txt:1")["wrong"][0]["reason"])
+
     def test_outside_and_odd_input(self):
         (self.p / "secret.txt").write_text("s\n")
         r = cc.check(str(self.p / "repo"), "../secret.txt:1")

@@ -52,6 +52,22 @@ def _starts_at(lines, i, quote):
     return 0 <= at < len(head)
 
 
+def _spaced(project, text, m, cache):
+    """A file name with spaces ("Neutral Ground WIP.txt:3", 2026-12-30: read as "WIP.txt"): the longest run of up to
+    6 words before the matched name that names a project file, or None."""
+    words = re.split(r"(\s+)", text[max(0, m.start() - 200):m.start()].split("\n")[-1])
+    words = [w for w in words if w and not w.isspace()]
+    for k in range(min(6, len(words)), 0, -1):
+        lead = " ".join(words[-k:]).lstrip("*_`\"'(“[>-# ")
+        if not lead:
+            continue
+        name = lead + " " + m.group("path")
+        f = _find(project, name, cache)
+        if f not in (None, "many"):
+            return name
+    return None
+
+
 def check(project, text, max_cites=200):
     """{"checked": n, "wrong": [{"cite", "reason"}], "ok": bool}. Never raises on odd input."""
     if not isinstance(text, str):
@@ -61,6 +77,10 @@ def check(project, text, max_cites=200):
         path, a, b, q = m.group("path"), int(m.group("a")), m.group("b"), m.group("q")
         b = int(b) if b else a
         f = _find(project, path, cache)
+        if f is None:
+            longer = _spaced(project, text, m, cache)
+            if longer:
+                path, f = longer, _find(project, longer, cache)
         cite = m.group(0).strip()
         if f is None:
             wrong.append({"cite": cite, "reason": f"{path} is not a file of the project"})
