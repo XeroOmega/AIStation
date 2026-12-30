@@ -345,7 +345,7 @@ def _check_checksum(p):
 
 ROLES_DIR = pathlib.Path(__file__).resolve().parents[1] / "kit" / "roles"
 AGENT_CARD_MAX = 20000
-PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+PROJECT_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,62}[A-Za-z0-9._-])?$")   # spaces inside: "Neutral Ground"
 
 
 def agent_roles():
@@ -367,7 +367,7 @@ def _check_agent(p):
     (1-5, default 3), with "review_model" (else the setting "agent_review_model", else the same model)}."""
     project, role, card, model = p.get("project"), p.get("role", "builder"), p.get("card"), p.get("model")
     if not isinstance(project, str) or not PROJECT_RE.match(project):
-        raise ValueError("project must be a project folder's name (letters, digits, . _ -), not a path")
+        raise ValueError("project must be a project folder's name (letters, digits, spaces, . _ -), not a path")
     ok = agent_roles()
     if role not in ok:
         raise ValueError(f"role must be one of: {', '.join(ok) or 'none (no read-only roles in kit/roles)'}; "

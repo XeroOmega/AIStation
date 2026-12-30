@@ -66,7 +66,12 @@ def hub_host():
     return h if isinstance(h, str) and h else None
 
 
-def _name(jtype, src, when):
+def _name(jtype, src, when, many=False):
+    """image-2026-12-30-1405.png for a job's one output; with several, each keeps its own name after the type and
+    time (2026-12-30: an agent job's record, report and log came back as agent-...-1405.md / -1405-1.md, which
+    said nothing about which was which)."""
+    if many:
+        return f"{jtype}-{when}_{src}"
     ext = pathlib.Path(src).suffix
     return f"{jtype}-{when}{ext}"
 
@@ -142,5 +147,5 @@ def ask_and_fetch(jtype, params=None, project=".", timeout=3600, progress=lambda
     if job["state"] == "done":
         when = datetime.datetime.now().strftime("%Y-%m-%d-%H%M")
         for o in job["outputs"]:
-            files.append(str(fetch(o, _name(jtype, o["name"], when))))
+            files.append(str(fetch(o, _name(jtype, o["name"], when, many=len(job["outputs"]) > 1))))
     return {"state": job["state"], "reason": job["reason"], "files": files, "notes": notes, "job": job}

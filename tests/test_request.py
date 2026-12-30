@@ -21,6 +21,9 @@ class Request(unittest.TestCase):
 
     def test_guess_only_known_types(self):
         self.assertEqual(request.guess_type("please test the system"), "selftest")
+        self.assertEqual(request._name("image", "out.png", "2026-12-30-1405"), "image-2026-12-30-1405.png")
+        self.assertEqual(request._name("agent", "report.md", "2026-12-30-1405", many=True),
+                         "agent-2026-12-30-1405_report.md")                        # several outputs keep their names
         self.assertIsNone(request.guess_type("what's for dinner"))
         self.assertEqual(request.guess_type("Draw a red fox"), "image")             # M10: a real type now
         self.assertIsNone(request.guess_type("make a short video clip of a fox"))   # "short" isn't "art"; no video type

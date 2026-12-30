@@ -23,6 +23,11 @@ def call(i, name, args):
 
 class Check(unittest.TestCase):
     def test_good(self):
+        self.assertEqual(jobs.TYPES["agent"].check({"project": "Neutral Ground", "card": CARD})["project"],
+                         "Neutral Ground")                                    # 2026-12-30: a real project name
+        for bad in (" lead", "trail ", "a/b", "..", "x\ny"):
+            with self.assertRaises(ValueError):
+                jobs.TYPES["agent"].check({"project": bad, "card": CARD})
         self.assertEqual(jobs.TYPES["agent"].check({"project": "my-proj", "card": CARD}),
                          {"project": "my-proj", "role": "builder", "card": CARD})
         self.assertEqual(jobs.TYPES["agent"].check({"project": "p", "role": "debugger", "card": CARD,
