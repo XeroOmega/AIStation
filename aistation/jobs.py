@@ -345,7 +345,8 @@ def _check_checksum(p):
 
 ROLES_DIR = pathlib.Path(__file__).resolve().parents[1] / "kit" / "roles"
 AGENT_CARD_MAX = 20000
-PROJECT_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,62}[A-Za-z0-9._-])?$")   # spaces inside: "Neutral Ground"
+AGENT_CTX = 32768                       # the context an agent job asks Ollama for (setting "agent_ctx"; 2026-12-30)
+PROJECT_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,62}[A-Za-z0-9._-])?$")   # spaces inside: "Team Project"
 
 
 def agent_roles():
@@ -404,6 +405,11 @@ def project_dir(name):
     return None
 
 
+def _agent_ctx():
+    v = roles.setting("agent_ctx")
+    return v if isinstance(v, int) and not isinstance(v, bool) and 2048 <= v <= 262144 else AGENT_CTX
+
+
 def _fail_argv(reason):
     return [sys.executable, "-I", "-c", "import sys; print(sys.argv[1]); sys.exit(2)", reason]
 
@@ -419,7 +425,8 @@ def _build_agent(p, out, tools):
     card = pathlib.Path(out).parent / "card.md"
     card.write_text(p["card"])
     argv = [sys.executable, "-I", str(_SCRIPTS / "agent.py"), "--project-dir", str(d),
-            "--role", str(ROLES_DIR / f"{p['role']}.md"), "--model", model, "--card-file", str(card)]
+            "--role", str(ROLES_DIR / f"{p['role']}.md"), "--model", model, "--card-file", str(card),
+            "--num-ctx", str(_agent_ctx())]
     if p.get("review"):
         argv += ["--review-role", str(ROLES_DIR / f"{p['review']}.md"), "--rounds", str(p["rounds"]),
                  "--review-model", p.get("review_model") or roles.setting("agent_review_model") or model]

@@ -82,6 +82,33 @@ class Answer(unittest.TestCase):
         self.assertNotIn("usage", r)                                      # not a dict: left out
 
 
+class Native(unittest.TestCase):                                     # 2026-12-30: a machine's small default context
+    def test_num_ctx_goes_to_ollamas_own_api(self):
+        history = MSG + [{"role": "assistant", "content": None, "tool_calls": [
+            {"id": "c1", "type": "function", "function": {"name": "read", "arguments": '{"path": "a"}'}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "{}"}]
+        o = Opener({"message": {"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "glob", "arguments": {"pattern": "*.md"}}}]}, "prompt_eval_count": 900,
+            "eval_count": 40})
+        r = rc.make_chat("qwen3.5:9b", base_url="http://127.0.0.1:11434/v1", opener=o, num_ctx=32768)(history, SPECS)
+        req = o.requests[0][0]
+        self.assertEqual(req.full_url, "http://127.0.0.1:11434/api/chat")
+        sent = json.loads(req.data)
+        self.assertEqual((sent["options"], sent["stream"], sent["tools"]), ({"num_ctx": 32768}, False, SPECS))
+        self.assertEqual(sent["messages"][1]["tool_calls"][0]["function"]["arguments"], {"path": "a"})   # an object
+        self.assertEqual(history[1]["tool_calls"][0]["function"]["arguments"], '{"path": "a"}')        # not changed
+        self.assertEqual(r["tool_calls"], [{"id": "call_0", "type": "function",
+                                            "function": {"name": "glob", "arguments": '{"pattern": "*.md"}'}}])
+        self.assertEqual(r["usage"]["total_tokens"], 940)
+
+    def test_native_errors_are_plain(self):
+        err = urllib.error.HTTPError("http://h/api/chat", 400, "x", {}, io.BytesIO(
+            json.dumps({"error": "the prompt is longer than the context length"}).encode()))
+        with self.assertRaises(rc.ChatFailed) as e:
+            rc.make_chat("m", base_url="http://h:11434/v1", opener=Opener(err), num_ctx=8192)(MSG, SPECS)
+        self.assertEqual(str(e.exception), "the model server answered 400: the prompt is longer than the context length")
+
+
 class Failures(unittest.TestCase):
     def http(self, code, body):
         return urllib.error.HTTPError("http://h/v1/chat/completions", code, "x", {}, io.BytesIO(body))

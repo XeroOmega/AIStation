@@ -23,8 +23,8 @@ def call(i, name, args):
 
 class Check(unittest.TestCase):
     def test_good(self):
-        self.assertEqual(jobs.TYPES["agent"].check({"project": "Neutral Ground", "card": CARD})["project"],
-                         "Neutral Ground")                                    # 2026-12-30: a real project name
+        self.assertEqual(jobs.TYPES["agent"].check({"project": "Team Project", "card": CARD})["project"],
+                         "Team Project")                                    # 2026-12-30: a real project name
         for bad in (" lead", "trail ", "a/b", "..", "x\ny"):
             with self.assertRaises(ValueError):
                 jobs.TYPES["agent"].check({"project": bad, "card": CARD})
@@ -90,6 +90,7 @@ class Build(unittest.TestCase):
         self.assertEqual(argv[argv.index("--model") + 1], "m:1")
         self.assertEqual(Path(argv[argv.index("--card-file") + 1]).read_text(), CARD)
         self.assertTrue(argv[argv.index("--role") + 1].endswith("kit/roles/builder.md"))
+        self.assertEqual(argv[argv.index("--num-ctx") + 1], "32768")                   # the default
 
 
 class Script(unittest.TestCase):
@@ -111,14 +112,14 @@ class Script(unittest.TestCase):
                 {"content": "Done: x is 2 in the diff.", "tool_calls": []}])
 
             def fake_make_chat(model, base_url=None, **kw):
-                self.assertEqual((model, base_url), ("m:1", "http://127.0.0.1:11434/v1"))
+                self.assertEqual((model, base_url, kw.get("num_ctx")), ("m:1", "http://127.0.0.1:11434/v1", 8192))
                 return lambda messages, specs: dict(next(replies), usage={"total_tokens": 10})
             cwd = os.getcwd()
             os.chdir(jd)
             try:
                 with mock.patch.object(job.runner_chat, "make_chat", fake_make_chat):
                     code = job.main(["--project-dir", str(proj), "--role", str(jobs.ROLES_DIR / "builder.md"),
-                                     "--model", "m:1", "--card-file", str(jd / "card.md")])
+                                     "--model", "m:1", "--card-file", str(jd / "card.md"), "--num-ctx", "8192"])
             finally:
                 os.chdir(cwd)
             r = json.loads((jd / "out" / "result.json").read_text())

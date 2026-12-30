@@ -61,6 +61,7 @@ def main(argv=None):
     a.add_argument("--review-role")
     a.add_argument("--review-model")
     a.add_argument("--rounds", type=int, default=3)
+    a.add_argument("--num-ctx", type=int, default=None)
     a = a.parse_args(argv)
     if a.review_role:
         return pair(a)
@@ -72,7 +73,7 @@ def main(argv=None):
     print(f"agent job: role {pathlib.Path(a.role).stem}, model {a.model}, project {os.path.basename(a.project_dir)} "
           f"(read-only), card {len(card)} characters", flush=True)
     t = time.time()
-    r = agent.run_role(a.project_dir, a.role, card, runner_chat.make_chat(a.model, base_url=a.ollama),
+    r = agent.run_role(a.project_dir, a.role, card, runner_chat.make_chat(a.model, base_url=a.ollama, num_ctx=a.num_ctx),
                        log_path=str(log), out=str(work))
     r["wall_s"] = round(time.time() - t, 1)
     r["files"] = collect(work, out)
@@ -104,8 +105,8 @@ def pair(a):
         return r
     t = time.time()
     r = agent_pair.run(a.project_dir, card, a.role, a.review_role,
-                       runner_chat.make_chat(a.model, base_url=a.ollama),
-                       runner_chat.make_chat(review_model, base_url=a.ollama), max_rounds=a.rounds,
+                       runner_chat.make_chat(a.model, base_url=a.ollama, num_ctx=a.num_ctx),
+                       runner_chat.make_chat(review_model, base_url=a.ollama, num_ctx=a.num_ctx), max_rounds=a.rounds,
                        log=lambda s: print(f"agent job: {s}", flush=True), run=logged, out=str(work))
     r["wall_s"] = round(time.time() - t, 1)
     r["files"] = collect(work, out)
