@@ -38,13 +38,15 @@ def _name_fault(name):
 class Tools:
     """Fixed tools a local AI model may call while working on a project."""
 
-    def __init__(self, project: str, agent: str, max_calls: int = 50, out: str | None = None):
+    def __init__(self, project: str, agent: str, max_calls: int = 50, out: str | None = None,
+                 record_kind: str | None = None):
         """out: where records and diff proposals are written (default: the project). A job on another user's
         machine READS the project and writes only into its own output folder (decided 2026-12-30: the asker's
         writes happen on the asker's side)."""
         self.base = os.path.realpath(os.path.expanduser(project))
         self.out = os.path.realpath(os.path.expanduser(out)) if out else self.base
         self.agent = agent
+        self.record_kind = record_kind                 # the task's kind of record (log|bug|find), set from outside
         self.max_calls = max_calls
         self.log: list[dict] = []
 
@@ -187,6 +189,12 @@ class Tools:
             return {"ok": False, "reason": f"the name {name!r} does not match the record format "
                                            f"YYYYMMDD-HHMM_<log|bug|find>_<short-title>.md (time may be 'notime'): "
                                            f"{_name_fault(name)}"}
+        kind = name.split("_", 2)[1]
+        if self.record_kind and kind != self.record_kind:
+            # 2026-12-30: a find card's record came as "log", so the find rules (cite with quotes) never applied
+            fixed = name.replace(f"_{kind}_", f"_{self.record_kind}_", 1)
+            return {"ok": False, "reason": f"this task's record is a {self.record_kind} record, not {kind}: name it "
+                                           f"{fixed}. Nothing was saved."}
         target = Path(self.out) / ".ai" / "records" / self.agent / name
         if target.exists():
             return {"ok": False, "reason": f"the record {name} already exists: records are new files only, "

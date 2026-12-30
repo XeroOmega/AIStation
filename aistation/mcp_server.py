@@ -34,7 +34,7 @@ HELP = {
               'proposals (checked to apply), its record and a report come back here. params: {"project": a project '
               'name (see below), "card": the task, "role": "builder" (default) or another read-only role, "model": '
               'optional, "review": optional second role (e.g. "debugger") that reviews each diff as a pair, '
-              '"review_model": optional, "rounds": 1-5 (3)}'),
+              '"review_model": optional, "rounds": 1-5 (3), "record_kind": optional log/bug/find (the record must be that kind)}'),
     "selftest": 'checks AIStation itself. params: {"seconds": 0-120, "text": text}',
 }
 

@@ -183,6 +183,15 @@ class Unquoted(Base):                                          # 2026-12-30: "fi
         self.assertTrue(self.t.write_record("20261230-1200_log_c.md", "Changed src/a.py:3.")["ok"])     # logs: free
 
 
+class RecordKind(Base):                                        # 2026-12-30: a find card's record came as "log"
+    def test_the_kind_is_set_from_outside(self):
+        t = rt.Tools(str(self.root), "builder", record_kind="find")
+        r = t.write_record("20261230-notime_log_open-todos.md", 'src/a.py:3 "three"')
+        self.refused(r, "this task's record is a find record, not log: name it 20261230-notime_find_open-todos.md")
+        self.assertTrue(t.write_record("20261230-notime_find_open-todos.md", 'src/a.py:3 "three"')["ok"])
+        self.assertTrue(self.t.write_record("20261230-notime_log_x.md", "free")["ok"])           # unset: any kind
+
+
 class ProposeDiff(Base):
     DIFF = "--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-one\n+uno\n"
 

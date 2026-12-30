@@ -345,6 +345,7 @@ def _check_checksum(p):
 
 ROLES_DIR = pathlib.Path(__file__).resolve().parents[1] / "kit" / "roles"
 AGENT_CARD_MAX = 20000
+AGENT_PARAMS = {"project", "role", "card", "model", "review", "review_model", "rounds", "record_kind"}
 AGENT_CTX = 32768                       # the context an agent job asks Ollama for (setting "agent_ctx"; 2026-12-30)
 PROJECT_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,62}[A-Za-z0-9._-])?$")   # spaces inside: "Team Project"
 
@@ -366,6 +367,10 @@ def _check_agent(p):
     "card": the task, "model": optional (else the machine's "agent_model" setting), "review": optional, a second
     read-only role (e.g. "debugger") that reviews each diff, the two as a pair (agent_pair) for up to "rounds"
     (1-5, default 3), with "review_model" (else the setting "agent_review_model", else the same model)}."""
+    extra = sorted(set(p) - AGENT_PARAMS)
+    if extra:                                    # never dropped silently (2026-12-30): an older machine says so
+        raise ValueError(f"agent jobs take no setting {', '.join(map(repr, extra))} (they take: "
+                         f"{', '.join(sorted(AGENT_PARAMS))}; is this machine's AIStation older?)")
     project, role, card, model = p.get("project"), p.get("role", "builder"), p.get("card"), p.get("model")
     if not isinstance(project, str) or not PROJECT_RE.match(project):
         raise ValueError("project must be a project folder's name (letters, digits, spaces, . _ -), not a path")
@@ -393,6 +398,11 @@ def _check_agent(p):
             out["review_model"] = rmodel
     elif rmodel is not None or "rounds" in p:
         raise ValueError("review_model and rounds go with review (the reviewing role)")
+    kind = p.get("record_kind")
+    if kind is not None:
+        if kind not in ("log", "bug", "find"):
+            raise ValueError(f"record_kind must be log, bug or find, not {kind!r}")
+        out["record_kind"] = kind
     return out
 
 
@@ -427,6 +437,8 @@ def _build_agent(p, out, tools):
     argv = [sys.executable, "-I", str(_SCRIPTS / "agent.py"), "--project-dir", str(d),
             "--role", str(ROLES_DIR / f"{p['role']}.md"), "--model", model, "--card-file", str(card),
             "--num-ctx", str(_agent_ctx())]
+    if p.get("record_kind"):
+        argv += ["--record-kind", p["record_kind"]]
     if p.get("review"):
         argv += ["--review-role", str(ROLES_DIR / f"{p['review']}.md"), "--rounds", str(p["rounds"]),
                  "--review-model", p.get("review_model") or roles.setting("agent_review_model") or model]

@@ -34,6 +34,18 @@ class Check(unittest.TestCase):
                                                     "model": "gpt-oss-20b-32k:latest"})["model"],
                          "gpt-oss-20b-32k:latest")
 
+    def test_unknown_settings_are_refused(self):                      # never dropped silently
+        with self.assertRaises(ValueError) as e:
+            jobs.TYPES["agent"].check({"project": "p", "card": CARD, "kind": "find"})
+        self.assertIn("agent jobs take no setting 'kind'", str(e.exception))
+
+    def test_record_kind(self):
+        c = jobs.TYPES["agent"].check
+        self.assertEqual(c({"project": "p", "card": CARD, "record_kind": "find"})["record_kind"], "find")
+        with self.assertRaises(ValueError) as e:
+            c({"project": "p", "card": CARD, "record_kind": "note"})
+        self.assertIn("record_kind must be log, bug or find", str(e.exception))
+
     def test_bad(self):
         c = jobs.TYPES["agent"].check
         for p, words in [({"project": "../etc", "card": CARD}, "not a path"),

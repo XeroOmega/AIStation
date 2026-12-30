@@ -11,12 +11,13 @@ class RoleTools:
     """Tool wrapper that enforces a role's allowed tools and step cap."""
 
     def __init__(self, project: str, role: Dict[str, Any], max_calls: int = 50,
-                 build: Callable[[str, str], Dict[str, Any]] = runner_build.build, out: str | None = None):
+                 build: Callable[[str, str], Dict[str, Any]] = runner_build.build, out: str | None = None,
+                 record_kind: str | None = None):
         self.project = project
         self.role = role
         self.max_calls = max_calls
         self.build = build
-        self.tools = runner_tools.Tools(project, role["name"], max_calls, out=out)
+        self.tools = runner_tools.Tools(project, role["name"], max_calls, out=out, record_kind=record_kind)
         # use the same list for logging
         self.log = self.tools.log
 
@@ -86,7 +87,7 @@ def run_role(project: str,
              log_path: str | None = None,
              build: Callable[[str, str], Dict[str, Any]] = runner_build.build,
              clock: Callable[[], float] = time.monotonic,
-             out: str | None = None) -> Dict[str, Any]:
+             out: str | None = None, record_kind: str | None = None) -> Dict[str, Any]:
     """Load a role file and run a task with the agent. out: where its records and diffs go (default: the project)."""
     load_res = runner_roles.load(role_path)
     if not load_res["ok"]:
@@ -96,7 +97,7 @@ def run_role(project: str,
                 "role": None}
 
     role = load_res["role"]
-    tools = RoleTools(project, role, build=build, out=out)
+    tools = RoleTools(project, role, build=build, out=out, record_kind=record_kind)
 
     def chat2(messages: List[Dict[str, Any]], specs: List[Dict[str, Any]]):
         # provide only the role's tools to the model

@@ -62,6 +62,7 @@ def main(argv=None):
     a.add_argument("--review-model")
     a.add_argument("--rounds", type=int, default=3)
     a.add_argument("--num-ctx", type=int, default=None)
+    a.add_argument("--record-kind", choices=("log", "bug", "find"), default=None)
     a = a.parse_args(argv)
     if a.review_role:
         return pair(a)
@@ -74,7 +75,7 @@ def main(argv=None):
           f"(read-only), card {len(card)} characters", flush=True)
     t = time.time()
     r = agent.run_role(a.project_dir, a.role, card, runner_chat.make_chat(a.model, base_url=a.ollama, num_ctx=a.num_ctx),
-                       log_path=str(log), out=str(work))
+                       log_path=str(log), out=str(work), record_kind=a.record_kind)
     r["wall_s"] = round(time.time() - t, 1)
     r["files"] = collect(work, out)
     said = cites(a.project_dir, r, out)
@@ -99,6 +100,8 @@ def pair(a):
     def logged(project, role_path, task, chat, **kw):
         n["i"] += 1
         stem = f"{n['i']:02d}-{pathlib.Path(role_path).stem}"
+        if pathlib.Path(role_path).resolve() == pathlib.Path(a.role).resolve() and a.record_kind:
+            kw["record_kind"] = a.record_kind          # the builder's record; the reviewer names its own
         r = agent.run_role(project, role_path, task, chat, log_path=str(out / f"{stem}.jsonl"), **kw)
         (out / f"{stem}.md").write_text(report(out / f"{stem}.jsonl", r))
         print(f"agent job: {stem}: {r.get('stopped')} ({r.get('steps')} steps, {r.get('seconds')} s)", flush=True)
