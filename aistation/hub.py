@@ -30,7 +30,7 @@ FINAL = ("done", "failed", "cancelled", "lost")
 # which role a machine needs for each job type (None: any machine that runs AI)
 JOB_ROLE = {"selftest": None, "checksum": None, "image": "image", "video": "video", "transcribe": "voice",
             "take": "voice", "story-writer": "story", "story-draft": "story",
-            "story-review": "story"}
+            "story-review": "story", "agent": None}
 WAKE_LEASE_MIN = 10              # after a wake: holds the machine up until its job starts (M18 "ai-wake")
 
 
@@ -62,10 +62,14 @@ def judge(node, info, jtype, params):
         need = JOB_ROLE.get(jtype)
         if known is not None and need and need not in known:
             return None, f"{name} doesn't have the {need} role"
+        if jtype == "agent" and params.get("project") not in (node.get("projects") or []):
+            return None, f"{name} is asleep and isn't known to have the project {params.get('project')}"
         return 2, f"{name} is asleep: it will be woken"
     rl = info.get("roles") or []
     if "hub" in rl:
         return None, f"{name} is the hub and runs no AI"
+    if jtype == "agent" and params.get("project") not in (info.get("projects") or []):
+        return None, f"{name} has no project named {params.get('project')}"
     need = JOB_ROLE.get(jtype)
     if need and need not in rl:
         return None, f"{name} doesn't have the {need} role"
@@ -175,7 +179,7 @@ class Router:
                 info = self.client_fn(n).info()
                 if n.get("host") != "127.0.0.1":
                     nodes.remember(n["host"], n.get("port", lan.PORT), roles=info.get("roles"),
-                                   mac=(info.get("iface") or {}).get("mac"))
+                                   mac=(info.get("iface") or {}).get("mac"), projects=info.get("projects"))
             except NodeError:
                 info = None
             rank, why = judge(n, info, jtype, params)

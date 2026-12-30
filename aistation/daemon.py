@@ -36,6 +36,14 @@ MAX_BODY = 64 * 1024
 CAPS = roles.DEFAULT_CAPS           # default models per slot; the live value is roles.caps() (state/config.json)
 
 
+
+def _project_names():
+    try:
+        from . import kit
+        return sorted({d.name for d in kit.projects_here()})
+    except Exception:                            # never let info fail for this
+        return []
+
 class FileReply:
     """A route's answer that is a file, sent as a stream (application/octet-stream), not JSON."""
 
@@ -385,6 +393,8 @@ class Node:
         return {"host": socket.gethostname(), "port": self.port, "ip": lan.lan_ip() or "", "mac": i.get("mac", "")}
 
     def info(self):
+        """This machine's facts for the LAN (signed answers only). "projects": the NAMES of the project folders
+        AIStation knows here (agent jobs go to the machine that has the project; paths never leave the machine)."""
         iface = lan.default_iface()
         g = api.gpu_memory()
         ip = lan.lan_ip()
@@ -401,6 +411,7 @@ class Node:
                 "loaded": self.loaded(), "power": self.power.check(),
                 "ssh": {"user": terminals.local_user(), "server": terminals.ssh_server_up()},
                 "commander": roles.setting("commander"),
+                "projects": _project_names(),
                 "jobs": self._job_facts()}
 
     def _job_facts(self):

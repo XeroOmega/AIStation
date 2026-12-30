@@ -118,9 +118,14 @@ def run_pair(task: str,
 
 def parse_review(text: str) -> Dict[str, Any]:
     """
-    Parse a debugger review text into {"approve", "findings"}.
+    Parse a debugger review text into {"approve", "findings"}. With a VERDICT line, only "- " lines AFTER the first
+    one are findings: lines before it are the reviewer's analysis (2026-12-30: qwen3.5's bulleted reasoning before
+    "VERDICT: APPROVE" was read as 8 findings and a correct diff was sent back).
     """
     lines = text.splitlines()
+    first = next((i for i, l in enumerate(lines) if l.strip().upper().startswith("VERDICT:")), None)
+    if first is not None:
+        lines = lines[first:]
     verdicts: List[str] = []
     findings: List[str] = []
 

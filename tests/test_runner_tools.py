@@ -139,14 +139,58 @@ class ProposeDiff(Base):
 
     def test_saved_never_applied(self):
         r = self.t.propose_diff(self.DIFF)
-        self.assertEqual(r, {"ok": True, "path": ".ai/proposals/builder/1.diff"})
-        self.assertEqual((self.root / ".ai" / "proposals" / "builder" / "1.diff").read_text(), self.DIFF)
-        self.assertEqual(self.t.propose_diff(self.DIFF)["path"], ".ai/proposals/builder/2.diff")
+        self.assertEqual(r, {"ok": True, "path": ".ai/proposals/builder/1.diff", "files": ["src/a.py"]})
+        saved = (self.root / ".ai" / "proposals" / "builder" / "1.diff").read_text()
+        self.assertEqual(saved, "--- a/src/a.py\n+++ b/src/a.py\n@@ -1,4 +1,4 @@\n-one\n+uno\n two\n three\n four\n")
+        self.assertEqual((self.root / "src" / "a.py").read_text(), "one\ntwo\nthree\nfour\n")   # never applied
+        other = "--- a/src/a.py\n+++ b/src/a.py\n@@ -2 +2 @@\n-two\n+dos\n"
+        self.assertEqual(self.t.propose_diff(other)["path"], ".ai/proposals/builder/2.diff")
         self.assertEqual((self.root / "src" / "a.py").read_text(), "one\ntwo\nthree\nfour\n")   # untouched
+
+    def test_a_bad_record_name_says_which_part(self):                  # 2026-12-30: 6 tries, never told why
+        cases = {"20261230-notime_log_window_control.md": "may only have lowercase letters, digits and '-' (not '_')",
+                 "20261230_log_x.md": "after the date comes '-HHMM' or '-notime'",
+                 "20261230-1200_note_x.md": "the kind: log_, bug_ or find_",
+                 "20261230-1200_log_x.txt": "end with .md",
+                 "notes.md": "the date as 8 digits"}
+        for name, words in cases.items():
+            r = self.t.write_record(name, "x")
+            self.refused(r, words)
+        self.assertIn("'window-control'", self.t.write_record("20261230-notime_log_window_control.md", "x")["reason"])
+
+    def test_the_same_diff_twice_is_saved_once(self):                  # 2026-12-30: 3 copies of one diff
+        first = self.t.propose_diff(self.DIFF)
+        again = self.t.propose_diff(self.DIFF.replace("@@ -1 +1 @@", "@@"))      # same change, other header
+        self.assertEqual((again["ok"], again["path"]), (True, first["path"]))
+        self.assertIn("already saved", again["note"])
+        self.assertEqual(len(list((self.root / ".ai" / "proposals" / "builder").iterdir())), 1)
+
+    def test_a_diff_that_does_not_apply_is_not_saved(self):            # 2026-12-30: the first real run's diff
+        r = self.t.propose_diff("--- a/src/a.py\n+++ b/src/a.py\n@@\n-uno\n+one\n")
+        self.refused(r, "is not in the file")
+        self.assertIn("nothing was saved", r["reason"])
+        r = self.t.propose_diff("--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-ONE\n+uno\n")
+        self.assertIn("at line 1 the file has 'one' but the diff expects 'ONE'", r["reason"])
+        self.assertFalse((self.root / ".ai" / "proposals").exists())
 
     def test_not_a_diff(self):
         self.refused(self.t.propose_diff("just words"), "diff")
         self.refused(self.t.propose_diff(None), "diff")
+
+
+class WritesElsewhere(Base):                                   # 2026-12-30: an agent job only READS the project
+    def test_records_and_diffs_go_to_out(self):
+        out = self.root.parent / "job-out"
+        t = rt.Tools(str(self.root), "builder", out=str(out))
+        before = sorted(str(p) for p in self.root.rglob("*"))
+        self.assertTrue(t.write_record("20261230-1200_log_x.md", "hello")["ok"])
+        r = t.propose_diff(ProposeDiff.DIFF)
+        self.assertEqual((r["ok"], r["path"]), (True, ".ai/proposals/builder/1.diff"))
+        self.assertTrue((out / ".ai" / "proposals" / "builder" / "1.diff").is_file())
+        self.assertTrue((out / ".ai" / "records" / "builder" / "20261230-1200_log_x.md").is_file())
+        self.assertEqual(sorted(str(p) for p in self.root.rglob("*")), before)          # the project: untouched
+        self.assertIn("already saved", t.propose_diff(ProposeDiff.DIFF)["note"])
+        self.assertIn("the file has 'one' but the diff expects 'nope'", t.propose_diff(ProposeDiff.DIFF.replace("-one", "-nope"))["reason"])
 
 
 class Dispatch(Base):

@@ -121,6 +121,12 @@ class ParseReview(unittest.TestCase):
         self.assertEqual(pl.parse_review("VERDICT: APPROVE\n- one thing\n"),
                          {"approve": False, "findings": ["one thing"]})
 
+    def test_analysis_before_the_verdict_is_not_findings(self):         # 2026-12-30 pair run
+        text = "Analysis:\n- old: counts parts\n- new: counts plugins \u2713\n\nVERDICT: APPROVE\n"
+        self.assertEqual(pl.parse_review(text), {"approve": True, "findings": []})
+        text = "- looked at a.py\nVERDICT: CHANGES\n- a.py:3 inverted\n"
+        self.assertEqual(pl.parse_review(text), {"approve": False, "findings": ["a.py:3 inverted"]})
+
     def test_no_verdict(self):
         self.assertEqual(pl.parse_review("hmm\n- x\n"), {"approve": False, "findings": ["x"]})
         self.assertIs(pl.parse_review("")["approve"], False)

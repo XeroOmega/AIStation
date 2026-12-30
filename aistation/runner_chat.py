@@ -19,6 +19,7 @@ def make_chat(
     base_url: str = BASE,
     timeout: int = 600,
     opener: Callable = urllib.request.urlopen,
+    retries: int = 2,
 ) -> Callable[[List[Dict[str, Any]], List[Dict[str, Any]]], Dict[str, Any]]:
     """
     Return a chat function that calls the model at *base_url*.
@@ -33,6 +34,16 @@ def make_chat(
         raise ValueError("model must be a non-empty string")
 
     def chat(messages: List[Dict[str, Any]], tool_specs: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """One model call; a reply the server could not parse as a tool call (the model wrote a broken one: Ollama
+        answers 500 "error parsing tool call") is asked again, up to `retries` more times: the model samples anew."""
+        for left in range(retries, -1, -1):
+            try:
+                return _once(messages, tool_specs)
+            except ChatFailed as e:
+                if left == 0 or "error parsing tool call" not in str(e):
+                    raise
+
+    def _once(messages: List[Dict[str, Any]], tool_specs: List[Dict[str, Any]]) -> Dict[str, Any]:
         url = base_url.rstrip("/") + "/chat/completions"
         payload: Dict[str, Any] = {"model": model, "messages": messages, "stream": False}
         if tool_specs:

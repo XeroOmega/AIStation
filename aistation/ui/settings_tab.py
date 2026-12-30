@@ -1,11 +1,11 @@
-"""Settings tab: updates, sleeping after work, who decides the rules, and Uninstall."""
+"""Settings tab: updates, sleeping after work, work files in RAM, screenshots, who decides the rules, and Uninstall."""
 import getpass
 import shutil
 import subprocess
 
 from gi.repository import Adw, GLib, Gtk
 
-from .. import command, roles, uninstall, update
+from .. import command, ramdisk, roles, screenshots, uninstall, update
 from ..node_api import NodeClient
 from .common import bg, esc
 
@@ -62,6 +62,22 @@ class SettingsTab:
         sl.add(self.sleep)
         page.add(sl)
 
+        # work files in RAM (2026-12-30): the commands are shown, never run by AIStation
+        rd = Adw.PreferencesGroup(title="Work files in RAM",
+                                  description="With /tmp in RAM, AI work files (test boxes, job temp files) never "
+                                              "touch the SSD. Setting it up needs your own sudo: AIStation only shows "
+                                              "the commands.")
+        self.ram_row = Adw.ActionRow(title="/tmp")
+        self.ram_btn = Gtk.Button(label="Show how…", valign=Gtk.Align.CENTER)
+        self.ram_btn.connect("clicked", self._ram_show)
+        self.ram_row.add_suffix(self.ram_btn)
+        rd.add(self.ram_row)
+        self.shots_row = Adw.ActionRow(title="Screenshots kept",
+                                       subtitle="per project: .work/screenshots/ (100), runs/ (300), keep/ (50); the "
+                                                "oldest are removed once a day")
+        rd.add(self.shots_row)
+        page.add(rd)
+
         # who decides
         rules = Adw.PreferencesGroup(title="The helpers' rules",
                                      description="Only the commander and the auditor change them (README: Teaching "
@@ -113,6 +129,7 @@ class SettingsTab:
         self.version_row.set_subtitle(esc(f"version {s['version']}: {sub}"))
         self.auto.set_sensitive(not dev)
         bg(suspend_state, self._show_rule, lambda e: self._show_rule("unknown"))
+        bg(self._ram_read, self._ram_fill, lambda e: self.ram_row.set_subtitle(esc(f"can't tell: {e}")))
         self.cmd_row.set_subtitle(esc(command.name() or "none yet (the first profile with a PIN)"))
         self.aud_row.set_subtitle(esc(command.auditor()))
 
@@ -121,6 +138,51 @@ class SettingsTab:
                                     "off": "not set up: a machine woken for work stays awake",
                                     "unknown": "can't tell (is aistationd running?)"}[st])
         self.rule_btn.set_visible(st != "on")
+
+    # ---------- work files in RAM, screenshots ----------
+    @staticmethod
+    def _ram_read():
+        st = ramdisk.read_status()
+        try:
+            fstab = open("/etc/fstab", encoding="utf-8").read()
+        except OSError:
+            fstab = ""
+        from .. import kit
+        counts = {}
+        for pr in kit.projects_here():
+            c = screenshots.count(pr)
+            if any(c.values()):
+                counts[pr.name] = c
+        return st, (None if st["in_ram"] else ramdisk.plan(st["ram_gib"], fstab)), counts
+
+    def _ram_fill(self, got):
+        st, self._ram_plan, counts = got
+        self.ram_row.set_subtitle(esc(st["say"]))
+        self.ram_btn.set_visible(self._ram_plan is not None)
+        self.shots_row.set_subtitle(esc("; ".join(
+            f"{name}: " + ", ".join(f"{k} {n}" for k, n in c.items()) for name, c in counts.items())
+            or "none yet in this machine's projects"))
+
+    def _ram_show(self, *_):
+        pl = getattr(self, "_ram_plan", None)
+        if not pl:
+            return
+        if not pl["ok"]:
+            d = Adw.AlertDialog(heading="/tmp can't go into RAM this way", body=pl["reason"])
+            d.add_response("ok", "OK")
+            d.present(self.win)
+            return
+        text = "\n".join(pl["commands"])
+        body = (pl["say"] + ".\n\nIn a terminal, as yourself:\n\n" + text + "\n\n" + pl["after"] +
+                "\n\nTo undo:\n" + "\n".join(pl["undo"]))
+        d = Adw.AlertDialog(heading="Put /tmp in RAM", body=body)
+        d.add_response("close", "Close")
+        d.add_response("copy", "Copy the commands")
+        d.set_default_response("copy")
+        d.set_close_response("close")
+        d.connect("response", lambda _d, r: r == "copy" and (self.win.get_clipboard().set(text),
+                                                            self.win.toast("Copied: paste them into a terminal")))
+        d.present(self.win)
 
     # ---------- updates ----------
     def _check_now(self, *_):

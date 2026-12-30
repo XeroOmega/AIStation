@@ -8,15 +8,40 @@ import os
 import re
 from pathlib import Path
 
+from . import diffcheck
+
 MAX_LINES = 400
 TOOLS = ("read", "grep", "glob", "write_record", "propose_diff")
+
+
+def _name_fault(name):
+    """Which part of a record name is wrong, in words (so a model can fix exactly that part)."""
+    m = re.match(r"^(\d{8})(-(\d{4}|notime))?_(?:(log|bug|find)_)?(.*?)(\.md)?$", name)
+    if not m:
+        return "it must start with the date as 8 digits, e.g. 20261230-notime_log_<short-title>.md"
+    if not m.group(2):
+        return f"after the date comes '-HHMM' or '-notime', e.g. {m.group(1)}-notime_..."
+    if not m.group(4):
+        return "after the time comes the kind: log_, bug_ or find_"
+    if not m.group(6):
+        return "it must end with .md"
+    title = m.group(5)
+    if not title:
+        return "a short title comes after the kind, e.g. ..._log_window-conflict.md"
+    bad = sorted(set(re.sub(r"[a-z0-9-]", "", title)))
+    return (f"the short title {title!r} may only have lowercase letters, digits and '-' (not {' '.join(map(repr, bad))}"
+            f"), e.g. {title.lower().replace('_', '-').replace(' ', '-')!r}")
 
 
 class Tools:
     """Fixed tools a local AI model may call while working on a project."""
 
-    def __init__(self, project: str, agent: str, max_calls: int = 50):
+    def __init__(self, project: str, agent: str, max_calls: int = 50, out: str | None = None):
+        """out: where records and diff proposals are written (default: the project). A job on another user's
+        machine READS the project and writes only into its own output folder (decided 2026-12-30: the asker's
+        writes happen on the asker's side)."""
         self.base = os.path.realpath(os.path.expanduser(project))
+        self.out = os.path.realpath(os.path.expanduser(out)) if out else self.base
         self.agent = agent
         self.max_calls = max_calls
         self.log: list[dict] = []
@@ -158,8 +183,9 @@ class Tools:
         name_re = re.compile(r"^\d{8}-(?:\d{4}|notime)_(log|bug|find)_[a-z0-9-]+\.md$")
         if not name_re.fullmatch(name):
             return {"ok": False, "reason": f"the name {name!r} does not match the record format "
-                                           f"YYYYMMDD-HHMM_<log|bug|find>_<short-title>.md (time may be 'notime')"}
-        target = Path(self.base) / ".ai" / "records" / self.agent / name
+                                           f"YYYYMMDD-HHMM_<log|bug|find>_<short-title>.md (time may be 'notime'): "
+                                           f"{_name_fault(name)}"}
+        target = Path(self.out) / ".ai" / "records" / self.agent / name
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             return {"ok": False, "reason": f"the record {name} already exists: records are new files only, "
@@ -168,16 +194,27 @@ class Tools:
             target.write_text(text, encoding="utf-8")
         except Exception as e:
             return {"ok": False, "reason": f"write_record failed: {e}"}
-        rel = target.relative_to(self.base).as_posix()
+        rel = target.relative_to(self.out).as_posix()
         return {"ok": True, "path": rel}
 
     def propose_diff(self, text):
-        """Store a unified diff proposal."""
+        """Store a unified diff proposal, never applied: only one that applies to the project's files (checked in
+        memory by diffcheck), saved in its normalized form so `git apply` takes it."""
         if not isinstance(text, str):
             return {"ok": False, "reason": "the diff must be a string"}
         if not re.search(r"^--- .+", text, re.M) or not re.search(r"^\+\+\+ .+", text, re.M):
             return {"ok": False, "reason": "the text is not a valid unified diff"}
-        prop_dir = Path(self.base) / ".ai" / "proposals" / self.agent
+        checked = diffcheck.check(self.base, text)
+        if not checked["ok"]:
+            return {"ok": False, "reason": checked["reason"] + " (nothing was saved: fix the diff and send it again)"}
+        text = checked["diff"]
+        prop = Path(self.out) / ".ai" / "proposals" / self.agent
+        for old in sorted(prop.glob("*.diff")) if prop.is_dir() else []:
+            if old.is_file() and old.read_text(encoding="utf-8", errors="replace") == text:
+                rel = old.relative_to(self.out).as_posix()
+                return {"ok": True, "path": rel, "files": sorted(checked["files"]),
+                        "note": f"this exact diff is already saved as {rel}: nothing new was saved"}
+        prop_dir = Path(self.out) / ".ai" / "proposals" / self.agent
         prop_dir.mkdir(parents=True, exist_ok=True)
         existing = [f.name for f in prop_dir.glob("*.diff") if f.is_file()]
         nums = []
@@ -191,8 +228,8 @@ class Tools:
             target.write_text(text, encoding="utf-8")
         except Exception as e:
             return {"ok": False, "reason": f"propose_diff failed: {e}"}
-        rel = target.relative_to(self.base).as_posix()
-        return {"ok": True, "path": rel}
+        rel = target.relative_to(self.out).as_posix()
+        return {"ok": True, "path": rel, "files": sorted(checked["files"])}
 
     # --------------------------------------------------------------------
     # Dispatcher

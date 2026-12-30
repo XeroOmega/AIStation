@@ -99,6 +99,21 @@ class Loop(unittest.TestCase):
             self.assertEqual(json.loads(chat.seen[1][3]["content"]), {"ok": True, "text": "1: x = 1"})
 
 
+class EmptyEnd(unittest.TestCase):                                  # 2026-12-30: the debugger's empty last reply
+    def test_an_empty_end_after_tools_is_asked_once(self):
+        chat = Chat(say(None, tc("c1", "read", '{"path": "a"}')), say(""), say("VERDICT: APPROVE"))
+        r = runner.run(chat, FakeTools(), "S", "T")
+        self.assertEqual((r["ok"], r["answer"], r["steps"]), (True, "VERDICT: APPROVE", 3))
+        self.assertEqual(chat.seen[2][-1], {"role": "user", "content": runner.EMPTY_NUDGE})
+
+    def test_only_once_and_not_without_tools(self):
+        chat = Chat(say(None, tc("c1", "read", '{"path": "a"}')), say(""), say(" "))
+        r = runner.run(chat, FakeTools(), "S", "T")
+        self.assertEqual((r["ok"], r["answer"], r["steps"]), (True, " ", 3))
+        chat = Chat(say(""))
+        self.assertEqual(runner.run(chat, FakeTools(), "S", "T")["steps"], 1)
+
+
 class Caps(unittest.TestCase):
     def test_step_cap(self):
         chat = Chat(say("working", tc("c", "glob", '{"pattern": "*"}')))

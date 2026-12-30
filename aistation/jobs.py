@@ -343,6 +343,89 @@ def _check_checksum(p):
     return {}
 
 
+ROLES_DIR = pathlib.Path(__file__).resolve().parents[1] / "kit" / "roles"
+AGENT_CARD_MAX = 20000
+PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def agent_roles():
+    """{name: tools} of the roles an agent job may use: READ-ONLY ones (a role with "build" would write build output
+    into the project, which an agent job never changes)."""
+    from . import runner_roles
+    out = {}
+    for f in sorted(ROLES_DIR.glob("*.md")):
+        r = runner_roles.load(str(f))
+        if r.get("ok") and "build" not in r["role"]["tools"]:
+            out[r["role"]["name"]] = r["role"]["tools"]
+    return out
+
+
+def _check_agent(p):
+    """{"project": a project folder's name on the machine that has it, "role": a read-only role of kit/roles,
+    "card": the task, "model": optional (else the machine's "agent_model" setting), "review": optional, a second
+    read-only role (e.g. "debugger") that reviews each diff, the two as a pair (agent_pair) for up to "rounds"
+    (1-5, default 3), with "review_model" (else the setting "agent_review_model", else the same model)}."""
+    project, role, card, model = p.get("project"), p.get("role", "builder"), p.get("card"), p.get("model")
+    if not isinstance(project, str) or not PROJECT_RE.match(project):
+        raise ValueError("project must be a project folder's name (letters, digits, . _ -), not a path")
+    ok = agent_roles()
+    if role not in ok:
+        raise ValueError(f"role must be one of: {', '.join(ok) or 'none (no read-only roles in kit/roles)'}; "
+                         f"not {role!r}")
+    if not isinstance(card, str) or not card.strip() or len(card) > AGENT_CARD_MAX:
+        raise ValueError(f"card must be the task, as text of 1 to {AGENT_CARD_MAX} characters")
+    out = {"project": project, "role": role, "card": card}
+    if model is not None:
+        if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9._:/-]{1,200}", model):
+            raise ValueError("model must be an Ollama model name, e.g. gpt-oss-20b-32k:latest")
+        out["model"] = model
+    review, rmodel, rounds = p.get("review"), p.get("review_model"), p.get("rounds", 3)
+    if review is not None:
+        if review not in ok:
+            raise ValueError(f"review must be one of: {', '.join(ok)}; not {review!r}")
+        if not isinstance(rounds, int) or isinstance(rounds, bool) or not 1 <= rounds <= 5:
+            raise ValueError(f"rounds must be a whole number from 1 to 5, not {rounds!r}")
+        out.update(review=review, rounds=rounds)
+        if rmodel is not None:
+            if not isinstance(rmodel, str) or not re.fullmatch(r"[A-Za-z0-9._:/-]{1,200}", rmodel):
+                raise ValueError("review_model must be an Ollama model name, e.g. qwen3.5:9b")
+            out["review_model"] = rmodel
+    elif rmodel is not None or "rounds" in p:
+        raise ValueError("review_model and rounds go with review (the reviewing role)")
+    return out
+
+
+def project_dir(name):
+    """The folder of the project `name` on this machine (kit.projects_here), or None."""
+    from . import kit
+    for d in kit.projects_here():
+        if d.name == name:
+            return d
+    return None
+
+
+def _fail_argv(reason):
+    return [sys.executable, "-I", "-c", "import sys; print(sys.argv[1]); sys.exit(2)", reason]
+
+
+def _build_agent(p, out, tools):
+    d = project_dir(p["project"])
+    if d is None:
+        return _fail_argv(f"this machine has no project named {p['project']} (the projects AIStation knows here)")
+    model = p.get("model") or roles.setting("agent_model")
+    if not model:
+        return _fail_argv("no model given, and no agent model is set on this machine: python3 aistationd.py "
+                          "--agent-model NAME (an Ollama model installed here), or send \"model\"")
+    card = pathlib.Path(out).parent / "card.md"
+    card.write_text(p["card"])
+    argv = [sys.executable, "-I", str(_SCRIPTS / "agent.py"), "--project-dir", str(d),
+            "--role", str(ROLES_DIR / f"{p['role']}.md"), "--model", model, "--card-file", str(card)]
+    if p.get("review"):
+        argv += ["--review-role", str(ROLES_DIR / f"{p['review']}.md"), "--rounds", str(p["rounds"]),
+                 "--review-model", p.get("review_model") or roles.setting("agent_review_model") or model]
+    return argv
+
+
 TYPES = {
     # A harmless job to check the whole path on real machines (writes one small text file).
     "selftest": JobType("selftest", "cpu", None, _check_selftest,
@@ -363,6 +446,9 @@ TYPES = {
     "transcribe": JobType("transcribe", "cpu", "whisper-cli", _check_transcribe, _build_transcribe, _progress_pct,
                           inputs={"audio": 8 * 10 ** 9}, ready=_transcribe_ready),
     # Stories: write, plan + opening draft, review a text (the "story" role; the model: setting "story_model").
+    # M23: a helper role on a task card in a project ON the machine that runs it, read-only (its diffs and record
+    # come back to the asker). The role's own caps (max_seconds) end it long before stall_s.
+    "agent": JobType("agent", "gpu", None, _check_agent, _build_agent, stall_s=3600),
     "story-writer": _story_type("story-writer"),
     "story-draft": _story_type("story-draft"),
     "story-review": _story_type("story-review"),

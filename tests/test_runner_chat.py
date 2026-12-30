@@ -109,6 +109,30 @@ class Failures(unittest.TestCase):
         self.assertEqual(self.fails(TimeoutError("timed out"), "the model server did not answer"),
                          "the model server did not answer within 600 s")
 
+    def test_a_broken_tool_call_is_asked_again(self):                  # Ollama 500, seen 2026-12-30
+        err = json.dumps({"error": {"message": "error parsing tool call: invalid character 'N'"}}).encode()
+        good = {"choices": [{"message": {"content": "ok"}}]}
+
+        class Flaky(Opener):
+            def __call__(o, req, timeout=None):
+                o.requests.append((req, timeout))
+                if len(o.requests) <= o.fails:
+                    raise self.http(500, err)
+                return Reply(good)
+        o = Flaky(None)
+        o.fails = 2
+        self.assertEqual(rc.make_chat("m", opener=o)(MSG, SPECS)["content"], "ok")      # 2 retries by default
+        self.assertEqual(len(o.requests), 3)
+        o = Flaky(None)
+        o.fails = 3
+        with self.assertRaises(rc.ChatFailed):
+            rc.make_chat("m", opener=o)(MSG, SPECS)
+        self.assertEqual(len(o.requests), 3)
+        o = Opener(self.http(500, b"other trouble"))                               # other errors: no retry
+        with self.assertRaises(rc.ChatFailed):
+            rc.make_chat("m", opener=o)(MSG, SPECS)
+        self.assertEqual(len(o.requests), 1)
+
     def test_unreadable_answers(self):
         for bad in (b"not json", {"choices": []}, {"choices": ["x"]}, {"choices": [{"text": "x"}]}, {"nothing": 1}, [1, 2]):
             self.fails(bad, "the model server's answer could not be read")

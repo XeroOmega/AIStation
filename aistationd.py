@@ -83,6 +83,8 @@ def main():
     p.add_argument("--limits", metavar="LIST", default="", help="for --stand-in: cpus=N,vram_mib=N,ram_gb=N")
     p.add_argument("--story-model", metavar="NAME", help="the Ollama model this machine's story jobs use (one "
                    "installed here, e.g. one made with a long context); \"\" turns story jobs off here")
+    p.add_argument("--agent-model", metavar="NAME", help="the Ollama model agent jobs on this machine use when the "
+                   "asker names none (one installed here, with tool calls, e.g. gpt-oss); \"\" unsets it")
     p.add_argument("--roles", metavar="LIST", help="set this machine's roles, e.g. image,video or hub "
                                                      f"(choices: {', '.join(roles.ROLES)}; '' for none)")
     a = p.parse_args()
@@ -298,6 +300,21 @@ def main():
               + " (cpus + VRAM applied; RAM only reported). Give this machine that machine's roles too (--roles).")
         return 0
 
+    if a.agent_model is not None:
+        name = a.agent_model.strip()
+        if name:
+            try:
+                have = {m["name"] for m in ollama_api.models(ollama_api.GPU)}
+            except Exception as e:
+                print(f"this machine's Ollama didn't answer ({e}): can't check {name}", file=sys.stderr)
+                return 1
+            if name not in have:
+                print(f"{name} isn't installed here; installed: {', '.join(sorted(have)) or 'none'}", file=sys.stderr)
+                return 1
+        roles.set_setting("agent_model", name or None)
+        print(f"agent model: {name or 'none (agent jobs here need the asker to name a model)'}")
+        return 0
+
     if a.story_model is not None:
         name = a.story_model.strip()
         if name:
@@ -491,6 +508,8 @@ def main():
                          user_active=lambda: power.user_active(watch))
         pw.check()
         threading.Thread(target=pw.run_forever, daemon=True, name="aistation-power").start()
+    from aistation import housekeeping             # rule C13: old screenshots culled once a day
+    threading.Thread(target=housekeeping.run_forever, daemon=True, name="aistation-housekeeping").start()
     router = None
     if "hub" in roles.roles():
         from aistation import hub

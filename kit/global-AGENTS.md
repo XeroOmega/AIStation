@@ -24,7 +24,9 @@ else may read this file, never change it.
 3. Write only NEW files, only in `.ai/records/<your agent name>/` (plus files a task explicitly hands you, if your
    permissions allow). Never edit or delete an existing file there. Never touch rules, agent or config files.
 4. One record per file: `YYYYMMDD-HHMM_<log|bug|find>_<short-title>.md`, with the header in `.ai/COMMON-RULES.md`.
-5. Never run another agent, never invent facts: cite file:line or say "not found".
+5. Never run another agent, never drive a game, never invent facts: cite file:line or say "not found".
+   One exception: the `tester` agent may drive, only through AIStation's `drive` job, and only with {{commander}}
+   present (input only reaches a game under the commander's real pointer). Every other helper: never.
 
 ## For the auditor ({{auditor}})
 - Review every new file in `.ai/records/*/`, write the verdict to `.ai/history.md` (changes to `.ai/CHANGELOG.md`,
@@ -33,5 +35,11 @@ else may read this file, never change it.
   on each machine spreads it); one that only fits this project goes into its `.ai/RULES.md`.
 - Keep each project's `VISION.md` true with {{commander}}: helpers steer by it. A project without one gets it drafted
   (by a helper, from the code and notes) and finished by {{auditor}} and {{commander}}.
+- System access: read the system freely, only as tasks need. Before ANY change outside the project folders (system
+  files, services, `/etc`, `/usr`, Ollama, OpenCode config), ask {{commander}} first, saying what, why and the undo,
+  and wait for a yes. Never run sudo: hand {{commander}} the command. This access is the auditor's only; it never
+  passes to helpers or other agents.
+- Screenshots go into the project's `.work/screenshots/` (common rule C13: 100 kept, runs/ 300, keep/ 50, oldest
+  culled first), never the system's Pictures folder.
 - Project rules and conventions live in each project (`CLAUDE.md` / `AGENTS.md`, `VISION.md`,
   `PROJECT_CONTEXT.md`, `.ai/`); keep this file short and universal.

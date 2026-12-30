@@ -7,6 +7,9 @@ import time
 from typing import Any, Callable, Dict, List, Union
 
 
+EMPTY_NUDGE = ("Your last reply was empty. Give your final answer now, as text, in exactly the form your instructions "
+               "ask for (no tool calls).")
+
 def specs() -> List[Dict[str, Any]]:
     """Return OpenAI-compatible tool specification list for the five tools."""
     def _schema(params: Dict[str, tuple]) -> Dict[str, Any]:
@@ -19,7 +22,7 @@ def specs() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "read",
-                "description": "Read numbered lines from a file",
+                "description": "Read a file of the project: its lines, numbered \"N: text\" (at most 400 at a time; start / end pick lines, 1-based). Use it before citing or changing any line.",
                 "parameters": _schema(
                     {"path": ("string", True), "start": ("integer", False), "end": ("integer", False)}
                 ),
@@ -29,7 +32,7 @@ def specs() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "grep",
-                "description": "Search for a regex pattern in files",
+                "description": "Search the project's files for TEXT (a Python regular expression, e.g. \"Conflict\" or \"class WindowRow\"); path = a file or folder to search in. Gives path:line: text hits.",
                 "parameters": _schema(
                     {"pattern": ("string", True), "path": ("string", False)}
                 ),
@@ -39,7 +42,7 @@ def specs() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "glob",
-                "description": "Glob for files inside the project",
+                "description": "Find FILES by name pattern (e.g. \"**/*.cs\", \"src/**/Plugin.cs\"), not text: to search for text in files use grep.",
                 "parameters": _schema({"pattern": ("string", True)}),
             },
         },
@@ -47,7 +50,7 @@ def specs() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "write_record",
-                "description": "Create a new record file inside .ai/records/<agent>/",
+                "description": "Write your record (a new Markdown file in .ai/records/<agent>/), named YYYYMMDD-HHMM_<log|bug|find>_<short-title>.md (HHMM may be \"notime\").",
                 "parameters": _schema(
                     {"name": ("string", True), "text": ("string", True)}
                 ),
@@ -57,7 +60,7 @@ def specs() -> List[Dict[str, Any]]:
             "type": "function",
             "function": {
                 "name": "propose_diff",
-                "description": "Store a unified diff proposal",
+                "description": "Propose a change as ONE unified diff (never applied by you): --- a/<path> and +++ b/<path> lines, then @@ -<start>,<count> +<start>,<count> @@ hunks whose context lines are copied exactly from the file. It is checked against the file: if it does not apply you are told where.",
                 "parameters": _schema({"text": ("string", True)}),
             },
         },
@@ -96,6 +99,7 @@ def run(
     tool_specs = specs()
     start_time = clock()
     last_content: str | None = None
+    nudged = False
     steps = 0
     total_tokens = 0
     stopped = ""
@@ -193,6 +197,12 @@ def run(
         steps += 1
 
         if not any_tool:
+            if not (assistant_content or "").strip() and steps > 1 and not nudged:
+                # 2026-12-30: qwen3.5 ended a review with an EMPTY reply (its verdict only in its record): ask once
+                nudged = True
+                messages.append({"role": "user", "content": EMPTY_NUDGE})
+                _log_event(log_path, start_time, {"event": "nudge", "content": EMPTY_NUDGE}, clock)
+                continue
             stopped = "done"
             ok = True
             break
