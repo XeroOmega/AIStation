@@ -1,0 +1,230 @@
+"""M23: the fixed tools a local AI model may call while it works on a project (AIStation's own agent runner).
+
+Every tool checks its arguments (a model can send anything) and returns {"ok": True, ...} or {"ok": False,
+"reason": ...} with a reason the model and the user can act on; nothing here raises. Written by gpt-oss-20b from
+Claude's spec and tests (2026-12-29, 2 rounds), the reasons reworded by Claude in review."""
+import inspect
+import os
+import re
+from pathlib import Path
+
+MAX_LINES = 400
+TOOLS = ("read", "grep", "glob", "write_record", "propose_diff")
+
+
+class Tools:
+    """Fixed tools a local AI model may call while working on a project."""
+
+    def __init__(self, project: str, agent: str, max_calls: int = 50):
+        self.base = os.path.realpath(os.path.expanduser(project))
+        self.agent = agent
+        self.max_calls = max_calls
+        self.log: list[dict] = []
+
+    # --------------------------------------------------------------------
+    # Helper utilities
+
+    def _resolve(self, path: str):
+        """Resolve a relative or absolute path against the project base.
+
+        {"ok": True, "path": <real absolute path>}, or {"ok": False, "reason": ...} if it isn't a str or is outside.
+        """
+        if not isinstance(path, str):
+            return {"ok": False, "reason": "the path must be a string"}
+        full = os.path.realpath(os.path.join(self.base, os.path.expanduser(path)))
+        if os.path.commonpath([full, self.base]) != self.base:
+            return {"ok": False, "reason": f"{path} is outside the project folder: only the project's own files "
+                                           f"can be used"}
+        return {"ok": True, "path": full}
+
+    def _is_hidden(self, p: Path):
+        """Return True if any component of the path starts with a dot."""
+        return any(part.startswith(".") for part in p.parts)
+
+    # --------------------------------------------------------------------
+    # Tool implementations
+
+    def read(self, path, start=1, end=None):
+        """Read numbered lines from a file."""
+        if not isinstance(path, str):
+            return {"ok": False, "reason": "the path must be a string"}
+        res = self._resolve(path)
+        if not res["ok"]:
+            return res
+        full = res["path"]
+        if not os.path.exists(full):
+            return {"ok": False, "reason": f"{path} was not found in the project"}
+        if not os.path.isfile(full):
+            return {"ok": False, "reason": f"{path} is not a file (a folder: use glob or grep on it)"}
+        if not isinstance(start, int) or start < 1:
+            return {"ok": False, "reason": "the start index must be a positive integer"}
+        if end is not None and (not isinstance(end, int) or end < start):
+            return {
+                "ok": False,
+                "reason": f"the start index {start} must be less than or equal to the end index {end}",
+            }
+        try:
+            with open(full, encoding="utf-8", errors="replace") as f:
+                all_lines = f.read().splitlines()
+            total = len(all_lines)
+            end_index = end if end is not None else total
+            sliced = all_lines[start - 1 : end_index]
+            numbered = [f"{i}: {line}" for i, line in enumerate(sliced, start=start)]
+            result_text = "\n".join(numbered)
+            if len(sliced) > MAX_LINES:
+                capped = sliced[:MAX_LINES]
+                capped_numbered = [f"{i}: {line}" for i, line in enumerate(capped, start=start)]
+                result_text = "\n".join(capped_numbered)
+                note_start = start + MAX_LINES
+                return {
+                    "ok": True,
+                    "text": result_text,
+                    "note": f"{len(sliced) - MAX_LINES} more lines not sent: read again with start={note_start}",
+                }
+            return {"ok": True, "text": result_text}
+        except Exception as e:
+            return {"ok": False, "reason": f"read failed: {e}"}
+
+    def grep(self, pattern, path="."):
+        """Search for a regex pattern in files."""
+        if not isinstance(pattern, str):
+            return {"ok": False, "reason": "the pattern must be a string"}
+        try:
+            regex = re.compile(pattern)
+        except Exception:
+            return {"ok": False, "reason": f"the pattern {pattern!r} is not a valid regular expression"}
+        res = self._resolve(path)
+        if not res["ok"]:
+            return res
+        full = res["path"]
+        if not os.path.exists(full):
+            return {"ok": False, "reason": f"{path} was not found in the project"}
+        files = []
+        if os.path.isfile(full):
+            files.append(full)
+        elif os.path.isdir(full):
+            for root, dirs, files_ in os.walk(full):
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                for f in files_:
+                    if f.startswith("."):
+                        continue
+                    files.append(os.path.join(root, f))
+        else:
+            return {"ok": False, "reason": f"{path} is neither a file nor a folder"}
+        hits = []
+        for fpath in files:
+            rel = Path(fpath).relative_to(self.base).as_posix()
+            try:
+                with open(fpath, encoding="utf-8", errors="replace") as f:
+                    for idx, line in enumerate(f, start=1):
+                        if regex.search(line):
+                            hits.append((rel, idx, line.rstrip("\n")))
+            except Exception:
+                continue
+        hits.sort(key=lambda t: (t[0], t[1]))
+        hits_str = [f"{rel}:{ln}: {txt}" for rel, ln, txt in hits[:200]]
+        return {"ok": True, "hits": hits_str}
+
+    def glob(self, pattern):
+        """Glob for files inside the project, skipping hidden parts."""
+        if not isinstance(pattern, str):
+            return {"ok": False, "reason": "the pattern must be a string"}
+        if ".." in pattern or pattern.startswith("/"):
+            return {"ok": False, "reason": f"the pattern {pattern!r} reaches outside the project: give one inside it"}
+        base_path = Path(self.base)
+        try:
+            results = []
+            for p in base_path.glob(pattern):
+                if not p.is_file():
+                    continue
+                full = p.resolve()
+                if os.path.commonpath([full, self.base]) != self.base:
+                    continue
+                rel = p.relative_to(self.base)
+                if self._is_hidden(rel):
+                    continue
+                results.append(rel.as_posix())
+            results.sort()
+            return {"ok": True, "paths": results[:500]}
+        except Exception as e:
+            return {"ok": False, "reason": f"glob failed: {e}"}
+
+    def write_record(self, name, text):
+        """Create a new record file inside .ai/records/<agent>/."""
+        if not isinstance(name, str):
+            return {"ok": False, "reason": "the name must be a string"}
+        if not isinstance(text, str):
+            return {"ok": False, "reason": "the text must be a string"}
+        name_re = re.compile(r"^\d{8}-(?:\d{4}|notime)_(log|bug|find)_[a-z0-9-]+\.md$")
+        if not name_re.fullmatch(name):
+            return {"ok": False, "reason": f"the name {name!r} does not match the record format "
+                                           f"YYYYMMDD-HHMM_<log|bug|find>_<short-title>.md (time may be 'notime')"}
+        target = Path(self.base) / ".ai" / "records" / self.agent / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            return {"ok": False, "reason": f"the record {name} already exists: records are new files only, "
+                                           f"pick another name (add -2, -3)"}
+        try:
+            target.write_text(text, encoding="utf-8")
+        except Exception as e:
+            return {"ok": False, "reason": f"write_record failed: {e}"}
+        rel = target.relative_to(self.base).as_posix()
+        return {"ok": True, "path": rel}
+
+    def propose_diff(self, text):
+        """Store a unified diff proposal."""
+        if not isinstance(text, str):
+            return {"ok": False, "reason": "the diff must be a string"}
+        if not re.search(r"^--- .+", text, re.M) or not re.search(r"^\+\+\+ .+", text, re.M):
+            return {"ok": False, "reason": "the text is not a valid unified diff"}
+        prop_dir = Path(self.base) / ".ai" / "proposals" / self.agent
+        prop_dir.mkdir(parents=True, exist_ok=True)
+        existing = [f.name for f in prop_dir.glob("*.diff") if f.is_file()]
+        nums = []
+        for name in existing:
+            m = re.match(r"^(\d+)\.diff$", name)
+            if m:
+                nums.append(int(m.group(1)))
+        next_num = max(nums) + 1 if nums else 1
+        target = prop_dir / f"{next_num}.diff"
+        try:
+            target.write_text(text, encoding="utf-8")
+        except Exception as e:
+            return {"ok": False, "reason": f"propose_diff failed: {e}"}
+        rel = target.relative_to(self.base).as_posix()
+        return {"ok": True, "path": rel}
+
+    # --------------------------------------------------------------------
+    # Dispatcher
+
+    def call(self, name, args):
+        """Dispatch a tool call with argument validation and logging."""
+        if len(self.log) >= self.max_calls:
+            result = {"ok": False, "reason": f"step cap reached ({self.max_calls} tool calls)"}
+            self.log.append({"tool": name, "args": args, "ok": result["ok"]})
+            return result
+
+        if name not in TOOLS:
+            result = {"ok": False, "reason": f"unknown tool {name!r}: the tools are {', '.join(TOOLS)}"}
+            self.log.append({"tool": name, "args": args, "ok": result["ok"]})
+            return result
+
+        if not isinstance(args, dict):
+            result = {"ok": False, "reason": "the arguments must be an object (names to values)"}
+            self.log.append({"tool": name, "args": args, "ok": result["ok"]})
+            return result
+
+        method = getattr(self, name)
+        try:
+            inspect.signature(method).bind(**args)
+        except TypeError:
+            takes = ", ".join(inspect.signature(method).parameters)
+            result = {"ok": False, "reason": f"wrong arguments for {name}: it takes {takes}"}
+        else:
+            try:
+                result = method(**args)
+            except Exception as e:
+                result = {"ok": False, "reason": f"{name} failed: {e}"}
+
+        self.log.append({"tool": name, "args": args, "ok": result["ok"]})
+        return result

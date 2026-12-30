@@ -1,0 +1,175 @@
+"""M23 step 1: the runner's fixed tools (aistation/runner_tools.py). Written by Claude BEFORE the code (the
+acceptance tests of the task card): the model that writes runner_tools.py must make these pass unchanged."""
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from aistation import runner_tools as rt  # noqa: E402
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "proj"
+        (self.root / "src").mkdir(parents=True)
+        (self.root / "src" / "a.py").write_text("one\ntwo\nthree\nfour\n")
+        (self.root / "src" / "b.txt").write_text("alpha\nbeta two\n")
+        (self.root / ".git").mkdir()
+        (self.root / ".git" / "config").write_text("two\n")
+        (Path(self.tmp.name) / "secret.txt").write_text("outside\n")
+        self.t = rt.Tools(str(self.root), "builder")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refused(self, r, words):
+        self.assertIs(r["ok"], False, r)
+        self.assertIn(words, r["reason"])
+
+
+class Read(Base):
+    def test_numbered_lines_and_ranges(self):
+        self.assertEqual(self.t.read("src/a.py"), {"ok": True, "text": "1: one\n2: two\n3: three\n4: four"})
+        self.assertEqual(self.t.read("src/a.py", 2, 3)["text"], "2: two\n3: three")
+        self.assertEqual(self.t.read("src/a.py", 3)["text"], "3: three\n4: four")
+
+    def test_refusals_say_why(self):
+        self.refused(self.t.read("../secret.txt"), "outside the project")
+        self.refused(self.t.read(str(Path(self.tmp.name) / "secret.txt")), "outside the project")
+        self.refused(self.t.read("src/nope.py"), "not found")
+        self.refused(self.t.read("src"), "not a file")
+        self.refused(self.t.read("src/a.py", 0), "start")
+        self.refused(self.t.read("src/a.py", 3, 2), "start")
+        self.refused(self.t.read(5), "path")                                 # a model can send anything
+
+    def test_symlink_out_is_refused(self):
+        os.symlink(Path(self.tmp.name) / "secret.txt", self.root / "src" / "link.txt")
+        self.refused(self.t.read("src/link.txt"), "outside the project")
+
+    def test_long_reads_are_capped(self):
+        (self.root / "big.txt").write_text("".join(f"l{i}\n" for i in range(1, 1001)))
+        r = self.t.read("big.txt")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["text"].splitlines()[-1], f"{rt.MAX_LINES}: l{rt.MAX_LINES}")
+        self.assertIn("more", r["note"])                                       # says the rest wasn't sent
+
+    def test_the_cap_follows_the_range(self):                                  # review 2026-12-29, finding 1
+        (self.root / "big.txt").write_text("".join(f"l{i}\n" for i in range(1, 1001)))
+        r = self.t.read("big.txt", 500)
+        lines = r["text"].splitlines()
+        self.assertEqual((lines[0], lines[-1], len(lines)), ("500: l500", f"{499 + rt.MAX_LINES}: l{499 + rt.MAX_LINES}",
+                                                              rt.MAX_LINES))
+        self.assertIn(f"start={500 + rt.MAX_LINES}", r["note"])
+        self.assertEqual(self.t.read("big.txt", 2, 3), {"ok": True, "text": "2: l2\n3: l3"})   # short range: no cap
+        self.assertEqual(self.t.read("big.txt", 990)["text"].splitlines()[0], "990: l990")
+
+
+class Grep(Base):
+    def test_hits_with_file_and_line_skipping_git(self):
+        r = self.t.grep("two")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["hits"], ["src/a.py:2: two", "src/b.txt:2: beta two"])  # sorted; .git never searched
+        self.assertEqual(self.t.grep("two", "src/b.txt")["hits"], ["src/b.txt:2: beta two"])
+        self.assertEqual(self.t.grep("zzz")["hits"], [])
+
+    def test_refusals(self):
+        self.refused(self.t.grep("("), "pattern")                              # a broken regex says so
+        self.refused(self.t.grep("x", "../"), "outside the project")
+
+
+class Glob(Base):
+    def test_relative_sorted_inside_only(self):
+        self.assertEqual(self.t.glob("**/*.py"), {"ok": True, "paths": ["src/a.py"]})
+        self.assertEqual(self.t.glob("src/*")["paths"], ["src/a.py", "src/b.txt"])
+        self.assertEqual(self.t.glob("**/config")["paths"], [])                # .git is hidden
+        self.refused(self.t.glob("../*"), "outside the project")
+
+
+class HiddenParent(unittest.TestCase):                                         # review 2026-12-29, finding 2
+    def test_a_project_inside_a_dot_folder_still_works(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / ".local" / "proj"
+            (root / "src").mkdir(parents=True)
+            (root / "src" / "a.py").write_text("x = 1\n")
+            (root / ".git").mkdir()
+            (root / ".git" / "a.py").write_text("x = 1\n")
+            t = rt.Tools(str(root), "builder")
+            self.assertEqual(t.glob("**/*.py")["paths"], ["src/a.py"])          # only the project's own dots hide
+            self.assertEqual(t.grep("x = 1")["hits"], ["src/a.py:1: x = 1"])
+
+
+class Reasons(Base):                                                            # review 2026-12-29, findings 3 and 4
+    def test_reasons_are_plain_words(self):
+        for r in (self.t.grep("("), self.t.glob(3), self.t.propose_diff("x"), self.t.write_record("bad", "x"),
+                  self.t.write_record("20261229-notime_log_a.md", 5),
+                  self.t.call("read", ["x"]), self.t.call("read", {"file": "x"}), self.t.read(5)):
+            self.assertIs(r["ok"], False)
+            self.assertGreaterEqual(len(r["reason"].split()), 4, r["reason"])  # a sentence, not a keyword
+
+    def test_a_bug_inside_a_tool_is_not_called_wrong_arguments(self):
+        def broken(**_):
+            raise TypeError("boom")
+        self.t.read = broken
+        r = self.t.call("read", {"path": "src/a.py"})
+        self.assertEqual(r, {"ok": False, "reason": "read failed: boom"})
+
+
+class WriteRecord(Base):
+    NAME = "20261229-notime_log_first-try.md"
+
+    def test_new_file_in_own_folder_only(self):
+        r = self.t.write_record(self.NAME, "hello\n")
+        self.assertEqual(r, {"ok": True, "path": f".ai/records/builder/{self.NAME}"})
+        self.assertEqual((self.root / ".ai" / "records" / "builder" / self.NAME).read_text(), "hello\n")
+        self.refused(self.t.write_record(self.NAME, "again"), "already exists")   # never overwrites
+
+    def test_names_are_checked(self):
+        for bad in ("../x.md", "notes.md", "20261229-notime_log_A B.md", "20261229-1234_edit_x.md",
+                    "20261229-notime_log_x.md/..", ""):
+            self.refused(self.t.write_record(bad, "x"), "name")
+        self.assertTrue(self.t.write_record("20261229-2015_bug_ok-2.md", "x")["ok"])
+        self.refused(self.t.write_record(self.NAME, 7), "text")
+
+
+class ProposeDiff(Base):
+    DIFF = "--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-one\n+uno\n"
+
+    def test_saved_never_applied(self):
+        r = self.t.propose_diff(self.DIFF)
+        self.assertEqual(r, {"ok": True, "path": ".ai/proposals/builder/1.diff"})
+        self.assertEqual((self.root / ".ai" / "proposals" / "builder" / "1.diff").read_text(), self.DIFF)
+        self.assertEqual(self.t.propose_diff(self.DIFF)["path"], ".ai/proposals/builder/2.diff")
+        self.assertEqual((self.root / "src" / "a.py").read_text(), "one\ntwo\nthree\nfour\n")   # untouched
+
+    def test_not_a_diff(self):
+        self.refused(self.t.propose_diff("just words"), "diff")
+        self.refused(self.t.propose_diff(None), "diff")
+
+
+class Dispatch(Base):
+    def test_calls_by_name_and_logs_every_call(self):
+        self.assertEqual(self.t.call("read", {"path": "src/a.py", "start": 4})["text"], "4: four")
+        self.refused(self.t.call("shell", {"cmd": "ls"}), "unknown tool")
+        self.refused(self.t.call("read", ["src/a.py"]), "arguments")
+        self.refused(self.t.call("read", {"file": "src/a.py"}), "arguments")   # a wrong argument name
+        self.assertEqual([(e["tool"], e["ok"]) for e in self.t.log],
+                         [("read", True), ("shell", False), ("read", False), ("read", False)])
+
+    def test_step_cap(self):
+        t = rt.Tools(str(self.root), "builder", max_calls=2)
+        t.call("glob", {"pattern": "*"})
+        t.call("glob", {"pattern": "*"})
+        self.refused(t.call("glob", {"pattern": "*"}), "step cap")
+        self.assertEqual(len(t.log), 3)
+
+    def test_never_raises(self):
+        for name, args in (("grep", {"pattern": None}), ("glob", {"pattern": 3}), ("read", {"path": None}),
+                           ("write_record", {"name": None, "text": None}), ("propose_diff", {"text": 1})):
+            self.assertIs(self.t.call(name, args)["ok"], False, name)
+
+
+if __name__ == "__main__":
+    unittest.main()
