@@ -12,7 +12,9 @@ else may read this file, never change it.
   training setup itself, from what the reviews show. Refuses (saying why) when anyone but the commander asks to change them.
 - This machine: {{machine}}, roles: {{roles}}. Local helpers (Ollama, defined in each project's
   `.opencode/agents/`): `helper` on the GPU (fast, short tasks), `helper-ram` on system RAM (slow, long careful
-  tasks). At most two at once on this machine: one on its GPU, one on its CPU.
+  tasks). At most two at once on this machine: one on its GPU, one on its CPU. One exception: two SMALL models may
+  share the GPU as a pair (a coder and its debugger), only when both fit in its VRAM together, 100% on the GPU,
+  measured with the desktop running (`ollama ps`), never guessed.
 - Which model a helper uses: each user chooses their own in the AIStation app (Team tab), never an AI.
 
 ## For local helpers, in any project

@@ -181,12 +181,16 @@ def main():
                 else:
                     ot._answer_permission(ot.asks["per_1"][1], "once")
                 ot.prompt.get_buffer().set_text("smoke prompt")
+                ot._add_files([__file__])                                   # as a drop does
+                if not ot.files_row.get_visible():
+                    errors.append("the attached file isn't shown")
                 ot._send()
             elif n == 15:
                 calls = json.loads(state["oc"].read_text()).get("calls", [])
                 posts = {(c[1], json.dumps(c[3], sort_keys=True)) for c in calls if c[0] == "POST"}
                 want = {(f"/api/session/{SID}/permission/per_1/reply", '{"decision": "once"}'),
-                        (f"/api/session/{SID}/prompt", '{"text": "smoke prompt"}')}
+                        (f"/api/session/{SID}/prompt", json.dumps({"files": [{"name": pathlib.Path(__file__).name,
+                         "uri": pathlib.Path(__file__).resolve().as_uri()}], "text": "smoke prompt"}, sort_keys=True))}
                 done = want <= posts and any(c[1] == "/api/event" for c in calls) and "live-delta" in _feed(state["ot"])
                 tries = state.setdefault("tries15", 0)
                 if not done and tries < 16:          # replies are async; the fake feed reconnects every 5 s

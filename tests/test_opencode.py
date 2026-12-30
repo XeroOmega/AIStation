@@ -93,6 +93,25 @@ class Client(unittest.TestCase):
         self.assertEqual(c[3][3], {"answer": {"choice": "a"}})
         self.assertEqual(c[4][:2], ["POST", f"/api/session/{SID}/interrupt"])
 
+    def test_attachments(self):
+        d = pathlib.Path(self.tmp.name)
+        note = d / "note.txt"
+        note.write_text("hi")
+        self.c.prompt(SID, "look", [str(note), str(d)])                  # this machine: file: URLs, a folder too
+        self.assertEqual(self.calls()[0][3], {"text": "look", "files": [
+            {"uri": note.resolve().as_uri(), "name": "note.txt"}, {"uri": d.resolve().as_uri(), "name": d.name}]})
+        a = oc.attachment(note, inline=True)                                # a LAN peer: inline data: URL
+        self.assertEqual(a, {"uri": "data:text/plain;base64,aGk=", "name": "note.txt"})
+        with self.assertRaisesRegex(oc.OpenCodeError, "can't see our folders"):
+            oc.attachment(d, inline=True)
+        with self.assertRaisesRegex(oc.OpenCodeError, "not a file"):
+            oc.attachment(d / "gone.txt")
+        big = d / "big.bin"
+        with open(big, "wb") as f:
+            f.truncate(oc.MAX_FILE + 1)                                     # sparse: no 20 MB written
+        with self.assertRaisesRegex(oc.OpenCodeError, "at most 20 MB"):
+            oc.attachment(big)
+
     def test_bad_input_is_refused_before_calling(self):
         with self.assertRaises(oc.OpenCodeError):
             self.c.prompt(SID, "   ")

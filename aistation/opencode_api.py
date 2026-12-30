@@ -6,6 +6,7 @@ everything else is a one-off call. On a LAN peer the same CLI runs over ssh (key
 
 Note: /usr/bin/opencode is Rune's desktop app, not this CLI; the CLI lives in ~/.local/share/rune-opencode*/cli/.
 """
+import pathlib
 import glob
 import json
 import os
@@ -33,6 +34,27 @@ def find_cli():
         if found:
             return max(found, key=os.path.getmtime)        # the newest install
     return None
+
+
+MAX_FILE = 20 * 1024 * 1024          # OpenCode's limit per attachment (PromptInput.FileAttachment.uri)
+
+
+def attachment(path, inline=False, check_only=False):
+    """{uri, name} for one file, or OpenCodeError with the reason (missing, a folder, too big)."""
+    import base64
+    import mimetypes
+    p = pathlib.Path(path).expanduser()
+    if p.is_dir() and not inline:        # a file: URL may name a folder on OpenCode's own machine
+        return {"uri": p.resolve().as_uri(), "name": p.name}
+    if not p.is_file():
+        raise OpenCodeError(f"{p.name}: not a file" + (" (a LAN peer's OpenCode can't see our folders)" if p.is_dir() else ""))
+    size = p.stat().st_size
+    if size > MAX_FILE:
+        raise OpenCodeError(f"{p.name} is {size / 1048576:.0f} MB; OpenCode takes at most 20 MB per file")
+    if not inline or check_only:
+        return {"uri": p.resolve().as_uri(), "name": p.name}
+    mime = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+    return {"uri": f"data:{mime};base64,{base64.b64encode(p.read_bytes()).decode()}", "name": p.name}
 
 
 class OpenCodeError(RuntimeError):
@@ -137,10 +159,16 @@ class OpenCode:
         data = (r or {}).get("data", r) if isinstance(r, dict) else r
         return data or []
 
-    def prompt(self, sid, text):
+    def prompt(self, sid, text, files=()):
+        """files: local paths to attach (OpenCode's PromptInput.FileAttachment: a file: URL on the machine running
+        OpenCode, or a data: URL; at most 20 MB each, openapi.json). This machine: file: URLs; a LAN peer over ssh
+        can't see our files, so they go inline as data: URLs."""
         if not text.strip():
             raise OpenCodeError("nothing to send")
-        return self.call("post", f"/api/session/{sid}/prompt", {"text": text}, timeout=60)
+        body = {"text": text}
+        if files:
+            body["files"] = [attachment(p, inline=bool(self.via)) for p in files]
+        return self.call("post", f"/api/session/{sid}/prompt", body, timeout=120)
 
     def reply_permission(self, sid, rid, decision, message=None):
         if decision not in ("once", "always", "reject"):

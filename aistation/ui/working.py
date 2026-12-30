@@ -35,6 +35,21 @@ def others(work):
     return [j for j in work.get("jobs", []) if not j.get("from_here")]
 
 
+def vram_free(gpu_memory=None, wait_s=20, sleep=None):
+    """After "Stop all work": waits until the GPU's memory is back to a desktop's (under 1.5 GB used), up to wait_s.
+    None if it is (or there's no NVIDIA GPU), else why not."""
+    import time
+    from .. import ollama_api
+    gm, sleep = gpu_memory or ollama_api.gpu_memory, sleep or time.sleep
+    g = None
+    for _ in range(max(1, wait_s // 2)):
+        g = gm()
+        if not g or g[0] < 1536:
+            return None
+        sleep(2)
+    return f"the GPU still holds {g[0] / 1024:.1f} GB (check nvidia-smi)"
+
+
 def lock_screen():
     """Sends the person to the lock screen (COSMIC: cosmic-greeter's locker). None, or why it couldn't."""
     try:
@@ -45,9 +60,10 @@ def lock_screen():
 
 
 class Card(Adw.ApplicationWindow):
-    def __init__(self, app, client=None):
+    def __init__(self, app, client=None, kiosk=False):
         super().__init__(application=app, title="AIStation is working")
         self.client = client or NodeClient("127.0.0.1")
+        self.kiosk = kiosk           # the login screen's "AIStation" session: closing ends it (back to the login)
         self.closing = False
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, valign=Gtk.Align.CENTER,
                       halign=Gtk.Align.CENTER, margin_start=48, margin_end=48)
@@ -76,6 +92,10 @@ class Card(Adw.ApplicationWindow):
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", lambda _c, k, *_: (self.close(), True)[1] if k == 0xff1b else False)  # Esc
         self.add_controller(keys)
+        if kiosk:
+            self.finish.set_label("Let it finish (back to the login)")
+            self.stop.set_label("Stop all work, then log in")
+            self.note.set_text("Either way you go back to the login screen: then choose your desktop.")
         self.work = {"jobs": []}
         self.refresh()
         GLib.timeout_add_seconds(2, self._tick)
@@ -93,10 +113,12 @@ class Card(Adw.ApplicationWindow):
         self.work = work
         jobs = others(work)
         if not jobs:
-            self.title.set_text("Done: the machine is yours")
+            self.title.set_text("Nothing is running: the machine is yours" if self.kiosk else "Done: the machine is yours")
             self.lines.set_text("")
             self.stop.set_visible(False)
-            self.finish.set_label("Close")
+            self.finish.set_label("Back to the login screen" if self.kiosk else "Close")
+            if self.kiosk:                    # the login screen's session: never vanish on its own, the button ends it
+                return
             if not self.closing:
                 self.closing = True
                 GLib.timeout_add_seconds(4, lambda: (self.close(), False)[1])
@@ -125,7 +147,10 @@ class Card(Adw.ApplicationWindow):
 
         def work():
             self.client.work_stop()
-            return lock_screen()
+            busy = vram_free()
+            if self.kiosk:               # no desktop to lock: closing the card ends the session
+                return busy
+            return busy or lock_screen()
 
         def done(why):
             if why:
@@ -140,11 +165,12 @@ class Card(Adw.ApplicationWindow):
 
 
 class WorkingApp(Adw.Application):
-    def __init__(self, client=None):
+    def __init__(self, client=None, kiosk=False):
         super().__init__(application_id=APP_ID)
         self.client = client
+        self.kiosk = kiosk
 
     def do_activate(self):
-        win = self.get_active_window() or Card(self, self.client)
+        win = self.get_active_window() or Card(self, self.client, self.kiosk)
         win.fullscreen()
         win.present()

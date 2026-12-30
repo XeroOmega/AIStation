@@ -119,6 +119,16 @@ class WatchState(unittest.TestCase):
         self.assertEqual(n.card_note, "no card yet")
 
 
+class VramFree(unittest.TestCase):
+    def test_waits_for_the_gpu_to_empty(self):
+        from aistation.ui import working
+        reads = iter([(9000, 12288), (4000, 12288), (700, 12288)])
+        self.assertIsNone(working.vram_free(lambda: next(reads), sleep=lambda s: None))
+        self.assertIsNone(working.vram_free(lambda: None, sleep=lambda s: None))            # no NVIDIA GPU
+        self.assertEqual(working.vram_free(lambda: (9216, 12288), wait_s=4, sleep=lambda s: None),
+                         "the GPU still holds 9.0 GB (check nvidia-smi)")
+
+
 class Words(unittest.TestCase):
     def test_card_lines(self):
         from aistation.ui import working   # needs gi; the app's machines have it

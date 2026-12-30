@@ -3,9 +3,10 @@
 Everything goes through `opencode-cli api` (aistation/opencode_api.py), so OpenCode does its own login. The live
 feed starts the first time the tab is opened, and reconnects by itself if it drops.
 """
+import pathlib
 import socket
 
-from gi.repository import Adw, Gdk, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from .. import lan, nodes
 from .. import opencode_api as oc
@@ -78,10 +79,28 @@ class OpenCodeTab:
         self.send_btn = Gtk.Button(label="Send", valign=Gtk.Align.END, tooltip_text="Send to this session (Ctrl+Enter)")
         self.send_btn.add_css_class("suggested-action")
         self.send_btn.connect("clicked", lambda *_: self._send())
+        attach = Gtk.Button(icon_name="mail-attachment-symbolic", valign=Gtk.Align.END,
+                            tooltip_text="Attach files (or drop them anywhere on this tab)")
+        attach.connect("clicked", lambda *_: self._pick_files())
+        prow.append(attach)
         prow.append(pscroll)
         prow.append(self.send_btn)
 
-        for w in (bar, self.state, self.asks_group, scroll, prow):
+        self.files = []                  # paths attached to the next message
+        frow = Gtk.Box(spacing=6, visible=False)
+        self.files_label = Gtk.Label(xalign=0, hexpand=True, wrap=True)
+        self.files_label.add_css_class("dim-label")
+        clear = Gtk.Button(label="Clear", tooltip_text="Don't attach these")
+        clear.add_css_class("flat")
+        clear.connect("clicked", lambda *_: self._set_files([]))
+        frow.append(self.files_label)
+        frow.append(clear)
+        self.files_row = frow
+        drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
+        drop.connect("drop", lambda _t, value, *_: self._add_files(f.get_path() for f in value.get_files()))
+        box.add_controller(drop)
+
+        for w in (bar, self.state, self.asks_group, scroll, frow, prow):
             box.append(w)
         box.connect("map", lambda *_: self._start())
 
@@ -418,6 +437,42 @@ class OpenCodeTab:
             return True
         return False
 
+    # ---------- attachments ----------
+    def _add_files(self, paths):
+        """Dropped or picked files: checked now (missing, too big, a folder for a LAN peer), so a bad one is said
+        at once with its reason instead of failing the send. True = the drop was taken."""
+        good = list(self.files)
+        for p in paths:
+            if not p:
+                self.win.toast("That item isn't a local file")
+                continue
+            try:
+                oc.attachment(p, inline=bool(self.client and self.client.via), check_only=True)
+            except oc.OpenCodeError as e:
+                self.win.toast(str(e))
+                continue
+            if p not in good:
+                good.append(p)
+        self._set_files(good)
+        return True
+
+    def _set_files(self, paths):
+        self.files = list(paths)
+        names = ", ".join(pathlib.Path(p).name for p in self.files)
+        self.files_label.set_text(f"Attached ({len(self.files)}): {names}")
+        self.files_row.set_visible(bool(self.files))
+
+    def _pick_files(self):
+        d = Gtk.FileDialog(title="Attach files to the next message")
+
+        def picked(dlg, res):
+            try:
+                fl = dlg.open_multiple_finish(res)
+            except GLib.Error:
+                return                                   # cancelled
+            self._add_files(fl.get_item(i).get_path() for i in range(fl.get_n_items()))
+        d.open_multiple(self.win, None, picked)
+
     def _send(self):
         if not (self.client and self.sid):
             self.win.toast("Pick a session first")
@@ -426,18 +481,19 @@ class OpenCodeTab:
         text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
         if not text.strip():
             return
-        sid = self.sid
+        sid, files = self.sid, list(self.files)
         self.send_btn.set_sensitive(False)
 
         def ok(_r):
             buf.set_text("")
+            self._set_files([])
             self.send_btn.set_sensitive(True)
             self.win.toast(f"Sent to {self.titles.get(sid, sid)}")
 
         def fail(e):
             self.send_btn.set_sensitive(True)
             self.win.error(e)                                   # the text stays in the box
-        bg(lambda: self.client.prompt(sid, text), ok, fail)
+        bg(lambda: self.client.prompt(sid, text, files), ok, fail)
 
     def _interrupt(self):
         if not (self.client and self.sid):
