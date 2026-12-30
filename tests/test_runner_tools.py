@@ -165,8 +165,11 @@ class DroppedCitations(Base):                                  # 2026-12-30: job
 
 class Uncited(Base):                                           # 2026-12-30: a find record with 0 citations
     def test_a_find_record_without_citations_is_asked_once(self):
-        self.refused(self.t.write_record("20261230-1200_find_a.md", "It is a story."), "a find record cites")
-        self.assertTrue(self.t.write_record("20261230-1200_find_b.md", "It is a story.")["ok"])   # asked once only
+        self.t.call("read", {"path": "src/a.py"})
+        r = self.t.write_record("20261230-1200_find_a.md", "It is a story.")
+        self.refused(r, 'in exactly this form: src/a.py:12 "the words on line 12, exactly"')
+        self.refused(self.t.write_record("20261230-1200_find_b.md", "line:1-3 in src/a.py"), "a find record cites")
+        self.assertTrue(self.t.write_record("20261230-1200_find_c.md", "It is a story.")["ok"])   # 2 asks, then kept
         self.assertTrue(self.t.write_record("20261230-1200_log_c.md", "Did the work.")["ok"])     # logs: no rule
 
 
