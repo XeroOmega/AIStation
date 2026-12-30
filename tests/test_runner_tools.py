@@ -163,6 +163,13 @@ class DroppedCitations(Base):                                  # 2026-12-30: job
         self.assertTrue(self.t.write_record("20261230-1200_find_a.md", 'src/a.py:3 "three"')["ok"])
 
 
+class Uncited(Base):                                           # 2026-12-30: a find record with 0 citations
+    def test_a_find_record_without_citations_is_asked_once(self):
+        self.refused(self.t.write_record("20261230-1200_find_a.md", "It is a story."), "a find record cites")
+        self.assertTrue(self.t.write_record("20261230-1200_find_b.md", "It is a story.")["ok"])   # asked once only
+        self.assertTrue(self.t.write_record("20261230-1200_log_c.md", "Did the work.")["ok"])     # logs: no rule
+
+
 class ProposeDiff(Base):
     DIFF = "--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-one\n+uno\n"
 

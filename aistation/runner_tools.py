@@ -201,6 +201,12 @@ class Tools:
                                            f"{cites['checked']}: fix a wrong citation (the reason gave its right "
                                            f"line), never drop it. Nothing was saved: write the record again with "
                                            f"all of them."}
+        if (cites["ok"] and cites["checked"] == 0 and "_find_" in name and not getattr(self, "uncited_asked", False)):
+            # 2026-12-30: a "find" record with no citation at all (the card asked for file:line + exact words)
+            self.uncited_asked = True
+            return {"ok": False, "reason": "a find record cites what it found: give each claim as <file>:<line> with "
+                                           "the words quoted exactly (read the lines first). Nothing was saved: "
+                                           "write the record again with citations."}
         if not cites["ok"]:
             self.cite_count = cites["checked"]
             self.cite_refusals = getattr(self, "cite_refusals", 0) + 1
