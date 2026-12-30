@@ -201,12 +201,17 @@ class Tools:
                                            f"{cites['checked']}: fix a wrong citation (the reason gave its right "
                                            f"line), never drop it. Nothing was saved: write the record again with "
                                            f"all of them."}
-        if cites["ok"] and cites["checked"] == 0 and "_find_" in name and getattr(self, "uncited", 0) < CITE_TRIES:
+        bare = cites["unquoted"] if "_find_" in name else []
+        if cites["ok"] and (cites["checked"] == 0 or bare) and "_find_" in name and getattr(self, "uncited", 0) < CITE_TRIES:
             # 2026-12-30: a "find" record with no citation at all, then one in its own form ("line:1-3 in <file>")
             self.uncited = getattr(self, "uncited", 0) + 1
             read = [e["args"].get("path") for e in self.log if e.get("tool") == "read" and e.get("ok")
                     and isinstance(e.get("args"), dict) and isinstance(e["args"].get("path"), str)]
             example = f'{read[-1] if read else "src/file.txt"}:12 "the words on line 12, exactly"'
+            if cites["checked"]:                       # 2026-12-30: "file:42" alone only proves the line exists
+                return {"ok": False, "reason": f"these citations have no quoted words: {', '.join(bare[:5])}. In a "
+                                               f"find record each one carries the words, in exactly this form: "
+                                               f"{example}. Nothing was saved: write the record again."}
             return {"ok": False, "reason": "a find record cites what it found, in exactly this form: " + example +
                                            " (the file's path, a colon, the line number, then the words in double "
                                            "quotes). Nothing was saved: write the record again with citations in "

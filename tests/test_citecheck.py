@@ -65,11 +65,20 @@ class Check(unittest.TestCase):
         self.assertEqual(r["wrong"][0]["reason"], "the quote is not at Team Project WIP.txt:1: it is at line 3")
         self.assertIn("is not a file", cc.check(str(self.p), "Other WIP.txt:1")["wrong"][0]["reason"])
 
+    def test_a_literal_backslash_n_in_a_quote(self):                    # 2026-12-30 job 5
+        r = cc.check(str(self.p), 'TODO.md:3 "- [ ] Core Pack 1.4.0: HUD Layout Editor moves the HUD; Smooth Fields on, '
+                                  'then\\n      Softness/Quality change live."')
+        self.assertTrue(r["ok"], r)
+
+    def test_unquoted_cites_are_listed(self):
+        r = cc.check(str(self.p), 'TODO.md:5 "UI Suite menu moved" and TODO.md:3 and (TODO.md:6-7)')
+        self.assertEqual((r["ok"], r["unquoted"]), (True, ["TODO.md:3", "TODO.md:6-7"]))
+
     def test_outside_and_odd_input(self):
         (self.p / "secret.txt").write_text("s\n")
         r = cc.check(str(self.p / "repo"), "../secret.txt:1")
         self.assertIn("is not a file of the project", r["wrong"][0]["reason"])
-        self.assertEqual(cc.check(str(self.p), None), {"checked": 0, "wrong": [], "ok": True})
+        self.assertEqual(cc.check(str(self.p), None), {"checked": 0, "wrong": [], "unquoted": [], "ok": True})
 
 
 if __name__ == "__main__":

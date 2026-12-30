@@ -173,6 +173,16 @@ class Uncited(Base):                                           # 2026-12-30: a f
         self.assertTrue(self.t.write_record("20261230-1200_log_c.md", "Did the work.")["ok"])     # logs: no rule
 
 
+class Unquoted(Base):                                          # 2026-12-30: "file:42" with no words, in a find
+    def test_a_find_record_needs_quotes(self):
+        self.t.call("read", {"path": "src/a.py"})
+        r = self.t.write_record("20261230-1200_find_a.md", "It counts (src/a.py:3).")
+        self.refused(r, "these citations have no quoted words: src/a.py:3")
+        self.assertIn('src/a.py:12 "the words on line 12, exactly"', r["reason"])
+        self.assertTrue(self.t.write_record("20261230-1200_find_b.md", 'It counts (src/a.py:3 "three").')["ok"])
+        self.assertTrue(self.t.write_record("20261230-1200_log_c.md", "Changed src/a.py:3.")["ok"])     # logs: free
+
+
 class ProposeDiff(Base):
     DIFF = "--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-one\n+uno\n"
 

@@ -15,7 +15,8 @@ WORD = re.compile(r"\S+")
 
 
 def _norm(s):
-    return " ".join(WORD.findall(s))
+    """Spaces normalized; a LITERAL backslash-n or -t (2026-12-30: a model wrote "\\n" inside its quotes) is a space."""
+    return " ".join(WORD.findall(s.replace("\\n", " ").replace("\\t", " ")))
 
 
 def _find(project, path, cache):
@@ -69,10 +70,11 @@ def _spaced(project, text, m, cache):
 
 
 def check(project, text, max_cites=200):
-    """{"checked": n, "wrong": [{"cite", "reason"}], "ok": bool}. Never raises on odd input."""
+    """{"checked": n, "wrong": [{"cite", "reason"}], "unquoted": [cites with no quoted words], "ok": bool}.
+    Never raises on odd input."""
     if not isinstance(text, str):
-        return {"checked": 0, "wrong": [], "ok": True}
-    cache, wrong, n = {}, [], 0
+        return {"checked": 0, "wrong": [], "unquoted": [], "ok": True}
+    cache, wrong, n, unquoted = {}, [], 0, []
     for m in list(CITE.finditer(text))[:max_cites]:
         path, a, b, q = m.group("path"), int(m.group("a")), m.group("b"), m.group("q")
         b = int(b) if b else a
@@ -104,6 +106,7 @@ def check(project, text, max_cites=200):
                                                   f"is not in it"})
             continue
         if not q:
+            unquoted.append(cite)
             continue
         if any(_starts_at(lines, i, q) for i in range(a - 1, b)):
             continue
@@ -111,7 +114,7 @@ def check(project, text, max_cites=200):
         wrong.append({"cite": cite, "reason": (f"the quote is not at {path}:{a if b == a else f'{a}-{b}'}" +
                                                (f": it is at line {', '.join(where)}" if where else
                                                 ": it is not in the file (quote the words exactly)"))})
-    return {"checked": n, "wrong": wrong, "ok": not wrong}
+    return {"checked": n, "wrong": wrong, "unquoted": unquoted, "ok": not wrong}
 
 
 def summary(result):
