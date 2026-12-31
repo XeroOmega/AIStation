@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import Callable, List, Dict, Any
 
-from . import agent, pair_loop, diffcheck
+from . import agent, pair_loop, diffcheck, reviewcheck
 
 
 def latest_diff(project: str, agent_name: str) -> str:
@@ -124,7 +124,7 @@ def run(
                 "approve": False,
                 "findings": [f"the debugger's run stopped: {r.get('stopped')}"],
             }
-        return pair_loop.parse_review(r.get("answer") or "")
+        return reviewcheck.apply(pair_loop.parse_review(r.get("answer") or ""), code, diff=True)
 
     res = pair_loop.run_pair(card, coder, debugger, check, max_rounds, log)
     res["diff"] = res["code"]

@@ -1,0 +1,5 @@
+Add to the simple screen, a sesson on the left or right(swappable) this sesson should be only the simplest, only the results or questions for the user. 
+
+Once we move off of open code to our own setup. i want the full session to be tuneable(with toggles like opencode)
+
+lined up in the middle like opencode, but also strechable, so you can widen it for longer lines.(wrapping properly, and still line breaking in the right spots.)

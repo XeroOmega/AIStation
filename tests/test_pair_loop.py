@@ -7,6 +7,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from aistation import pair_loop as pl  # noqa: E402
 
 
+def _pr(text):                                                    # the verdict key is checked on its own
+    r = pl.parse_review(text)
+    return {"approve": r["approve"], "findings": r["findings"]}
+
+
 class Coder:
     """Returns v1, v2, ... (or always `same`); keeps every call's arguments."""
     def __init__(self, same=None):
@@ -110,25 +115,25 @@ class Pair(unittest.TestCase):
 
 class ParseReview(unittest.TestCase):
     def test_approve(self):
-        self.assertEqual(pl.parse_review("Looks fine.\nVERDICT: APPROVE\n"), {"approve": True, "findings": []})
-        self.assertEqual(pl.parse_review("  verdict:   approve  \n"), {"approve": True, "findings": []})
+        self.assertEqual(_pr("Looks fine.\nVERDICT: APPROVE\n"), {"approve": True, "findings": []})
+        self.assertEqual(_pr("  verdict:   approve  \n"), {"approve": True, "findings": []})
 
     def test_changes(self):
-        self.assertEqual(pl.parse_review("VERDICT: CHANGES\n- a.py:3 wrong\n-  b.py:9 also \n- \n"),
+        self.assertEqual(_pr("VERDICT: CHANGES\n- a.py:3 wrong\n-  b.py:9 also \n- \n"),
                          {"approve": False, "findings": ["a.py:3 wrong", "b.py:9 also"]})
 
     def test_approve_with_finding_lines_is_not_approval(self):
-        self.assertEqual(pl.parse_review("VERDICT: APPROVE\n- one thing\n"),
+        self.assertEqual(_pr("VERDICT: APPROVE\n- one thing\n"),
                          {"approve": False, "findings": ["one thing"]})
 
     def test_analysis_before_the_verdict_is_not_findings(self):         # 2026-12-30 pair run
         text = "Analysis:\n- old: counts parts\n- new: counts plugins \u2713\n\nVERDICT: APPROVE\n"
-        self.assertEqual(pl.parse_review(text), {"approve": True, "findings": []})
+        self.assertEqual(_pr(text), {"approve": True, "findings": []})
         text = "- looked at a.py\nVERDICT: CHANGES\n- a.py:3 inverted\n"
-        self.assertEqual(pl.parse_review(text), {"approve": False, "findings": ["a.py:3 inverted"]})
+        self.assertEqual(_pr(text), {"approve": False, "findings": ["a.py:3 inverted"]})
 
     def test_no_verdict(self):
-        self.assertEqual(pl.parse_review("hmm\n- x\n"), {"approve": False, "findings": ["x"]})
+        self.assertEqual(_pr("hmm\n- x\n"), {"approve": False, "findings": ["x"]})
         self.assertIs(pl.parse_review("")["approve"], False)
 
     def test_two_verdicts(self):

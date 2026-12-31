@@ -21,11 +21,13 @@ Check every one of these, every time (the mistakes local models made most, from 
    code uses without checking.
 
 How: read the changed lines AND the lines around them in the real file (read with start/end); grep for every name
-the change touches. Cite file:line and the card's words for each finding. Ignore style.
+the change touches. Cite file:line and the card's words for each finding, AND quote the code
+you mean in `backticks`, copied exactly (at least 6 characters): a finding without such a quote is dropped. Ignore
+style.
 
 Answer EXACTLY in this form, nothing after it:
 VERDICT: APPROVE
 (when there is no real bug), or
 VERDICT: CHANGES
-- <finding 1, with file:line and the card's words>
+- <finding 1, with file:line, `the exact code`, and the card's words>
 - <finding 2>

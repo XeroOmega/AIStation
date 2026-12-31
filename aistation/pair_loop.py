@@ -151,4 +151,5 @@ def parse_review(text: str) -> Dict[str, Any]:
     if findings:
         approve = False
 
-    return {"approve": approve, "findings": findings}
+    verdict = verdicts[0] if len(verdicts) == 1 else None      # for reviewcheck: only a plain CHANGES can be unproven
+    return {"approve": approve, "findings": findings, "verdict": verdict}

@@ -8,8 +8,8 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from aistation import agent_pair as ap  # noqa: E402
 
-GOOD = "--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n"
-BETTER = "--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-x = 1\n+x = 3\n"
+GOOD = "--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-value = 1\n+value = 2\n"
+BETTER = "--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-value = 1\n+value = 3\n"
 BROKEN = "--- a/src/a.py\n+++ b/src/a.py\n@@ -1 +1 @@\n-y = 9\n+y = 0\n"
 
 
@@ -18,7 +18,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.p = Path(self.tmp.name) / "proj"
         (self.p / "src").mkdir(parents=True)
-        (self.p / "src" / "a.py").write_text("x = 1\n")
+        (self.p / "src" / "a.py").write_text("value = 1\n")
         self.roles = Path(self.tmp.name)
 
     def tearDown(self):
@@ -86,14 +86,14 @@ class Run(Base):
         self.assertEqual(runs.calls[1][1], "CARD\n\nTHE PROPOSED DIFF:\n" + GOOD + "\n\nTHE CHECK SAID:\n"
                                            "the diff applies to: src/a.py")
         self.assertEqual(runs.calls[1][2], "DCHAT")
-        self.assertEqual((self.p / "src" / "a.py").read_text(), "x = 1\n")          # never applied
+        self.assertEqual((self.p / "src" / "a.py").read_text(), "value = 1\n")          # never applied
 
     def test_findings_go_back_then_approved(self):
-        runs = FakeRuns(self, [GOOD, BETTER], ["VERDICT: CHANGES\n- a.py:1 should be 3\n", "VERDICT: APPROVE\n"])
+        runs = FakeRuns(self, [GOOD, BETTER], ["VERDICT: CHANGES\n- a.py:1 `value = 2` should be 3\n", "VERDICT: APPROVE\n"])
         r = self.go(runs)
         self.assertEqual((r["ok"], r["rounds"], r["diff"]), (True, 2, BETTER))
         second = runs.calls[2][1]
-        self.assertEqual(second, ap.builder_task("CARD", ["a.py:1 should be 3"], GOOD))
+        self.assertEqual(second, ap.builder_task("CARD", ["a.py:1 `value = 2` should be 3"], GOOD))
 
     def test_a_diff_that_does_not_apply_skips_the_debugger(self):
         runs = FakeRuns(self, [BROKEN, GOOD], ["VERDICT: APPROVE\n"])
@@ -110,7 +110,7 @@ class Run(Base):
         self.assertIn("the builder proposed no diff", runs.calls[1][1])
 
     def test_no_new_diff_after_findings(self):
-        runs = FakeRuns(self, [GOOD, None], ["VERDICT: CHANGES\n- wrong\n"])
+        runs = FakeRuns(self, [GOOD, None], ["VERDICT: CHANGES\n- `value = 2` wrong\n"])
         r = self.go(runs)
         self.assertEqual((r["ok"], r["stopped"], r["diff"]), (False, "the coder made no change after the findings",
                                                               GOOD))
@@ -139,8 +139,8 @@ class Run(Base):
         self.assertFalse((self.p / ".ai").exists())
 
     def test_the_round_cap(self):
-        runs = FakeRuns(self, [GOOD, BETTER, GOOD.replace("x = 2", "x = 4")],
-                        ["VERDICT: CHANGES\n- a\n", "VERDICT: CHANGES\n- b\n", "VERDICT: CHANGES\n- c\n"])
+        runs = FakeRuns(self, [GOOD, BETTER, GOOD.replace("value = 2", "x = 4")],
+                        ["VERDICT: CHANGES\n- `value =` a\n", "VERDICT: CHANGES\n- `value =` b\n", "VERDICT: CHANGES\n- `value =` c\n"])
         r = self.go(runs, max_rounds=3)
         self.assertEqual((r["ok"], r["stopped"], r["rounds"]), (False, "round cap reached (3 rounds)", 3))
 
