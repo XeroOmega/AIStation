@@ -74,6 +74,9 @@ class Grep(Base):
         self.assertEqual(r["hits"], ["src/a.py:2: two", "src/b.txt:2: beta two"])  # sorted; .git never searched
         self.assertEqual(self.t.grep("two", "src/b.txt")["hits"], ["src/b.txt:2: beta two"])
         self.assertEqual(self.t.grep("zzz")["hits"], [])
+        r = self.t.grep("two")                                          # 2026-12-31: the count, said in words
+        self.assertEqual((r["count"], r["note"]), (2, "2 matching lines in 2 files"))
+        self.assertEqual(self.t.grep("zzz")["note"], "0 matching lines in 0 files")
 
     def test_refusals(self):
         self.refused(self.t.grep("("), "pattern")                              # a broken regex says so
@@ -181,6 +184,22 @@ class Unquoted(Base):                                          # 2026-12-30: "fi
         self.assertIn('src/a.py:12 "the words on line 12, exactly"', r["reason"])
         self.assertTrue(self.t.write_record("20261230-1200_find_b.md", 'It counts (src/a.py:3 "three").')["ok"])
         self.assertTrue(self.t.write_record("20261230-1200_log_c.md", "Changed src/a.py:3.")["ok"])     # logs: free
+
+
+class ReadChunks(Base):                                         # 2026-12-31: token cap after one big read
+    def test_long_lines_are_cut_by_characters(self):
+        (self.root / "long.txt").write_text("".join(f"{'x' * 200}\n" for _ in range(100)))
+        r = self.t.read("long.txt")
+        n = len(r["text"].splitlines())
+        self.assertLess(n, 100)
+        self.assertLessEqual(len(r["text"]), rt.MAX_CHARS)
+        self.assertIn(f"read again with start={n + 1}", r["note"])
+
+    def test_one_huge_line_is_still_sent(self):
+        (self.root / "huge.txt").write_text("y" * (rt.MAX_CHARS * 2) + "\nz\n")
+        r = self.t.read("huge.txt")
+        self.assertEqual(len(r["text"].splitlines()), 1)
+        self.assertIn("start=2", r["note"])
 
 
 class RecordKind(Base):                                        # 2026-12-30: a find card's record came as "log"

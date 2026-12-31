@@ -159,6 +159,15 @@ class Caps(unittest.TestCase):
 
 
 class ReviewFindings(unittest.TestCase):                                        # Claude's review, round 3
+    def test_only_new_tokens_count(self):                              # 2026-12-31: the history is cached
+        def grow(n):
+            m = say("w", tc(f"c{n}", "glob", '{"pattern": "*"}'))
+            m["usage"] = {"prompt_tokens": 10000 + 500 * n, "completion_tokens": 100, "total_tokens": 0}
+            return m
+        r = runner.run(Chat(*[grow(n) for n in range(5)], say("done")), FakeTools(), "S", "T", max_tokens=20000)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["tokens"], 10000 + 4 * 500 + 5 * 100)
+
     def test_a_finished_answer_over_the_token_cap_is_kept(self):
         r = runner.run(Chat(say("all done", tokens=5000)), FakeTools(), "S", "T", max_tokens=1000)
         self.assertEqual((r["ok"], r["answer"], r["stopped"], r["tokens"]), (True, "all done", "done", 5000))

@@ -10,7 +10,8 @@ import os
 import re
 
 CITE = re.compile(r"`?(?P<path>[A-Za-z0-9_./-]+\.[A-Za-z0-9]+):(?P<a>\d+)(?:-(?P<b>\d+))?`?"
-                  r"(?:\s*[:\-–]?\s*[\"“](?P<q>[^\"”\n]{4,})[\"”])?")
+                  r"(?:\s*[:\-–]?\s*[\"“](?P<q>(?:\\.|[^\"”\\]){4,600}?)[\"”])?")
+# the quote may run over line breaks and hold escaped \" (2026-12-31: a model quoted a wrapped line, escaping its ")
 WORD = re.compile(r"\S+")
 
 
@@ -20,7 +21,8 @@ def _norm(s):
 
 
 def _find(project, path, cache):
-    """The project file a cited path means: the path itself, else the only file whose path ends with it."""
+    """The project file a cited path means: the path itself, else the only file whose path ends with it; several:
+    a list of them (up to 20; check() keeps the one whose cited line has the quote)."""
     if path in cache:
         return cache[path]
     base = os.path.realpath(project)
@@ -36,9 +38,9 @@ def _find(project, path, cache):
                 p = os.path.join(root, f)
                 if p.endswith(tail):
                     found.append(p)
-            if len(found) > 1:
+            if len(found) > 20:
                 break
-        hit = found[0] if len(found) == 1 else ("many" if found else None)
+        hit = found[0] if len(found) == 1 else (found if found else None)
     cache[path] = hit
     return hit
 
@@ -64,9 +66,22 @@ def _spaced(project, text, m, cache):
             continue
         name = lead + " " + m.group("path")
         f = _find(project, name, cache)
-        if f not in (None, "many"):
+        if f is not None and not isinstance(f, list):
             return name
     return None
+
+
+def _the_one(files, a, b, q):
+    hits = []
+    for f in files:
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            continue
+        if any(_starts_at(lines, i, q) for i in range(a - 1, min(b, len(lines)))):
+            hits.append(f)
+    return hits[0] if len(hits) == 1 else None
 
 
 def check(project, text, max_cites=200):
@@ -77,6 +92,7 @@ def check(project, text, max_cites=200):
     cache, wrong, n, unquoted = {}, [], 0, []
     for m in list(CITE.finditer(text))[:max_cites]:
         path, a, b, q = m.group("path"), int(m.group("a")), m.group("b"), m.group("q")
+        q = q.replace('\\"', '"') if q else q
         b = int(b) if b else a
         f = _find(project, path, cache)
         if f is None:
@@ -88,6 +104,11 @@ def check(project, text, max_cites=200):
             wrong.append({"cite": cite, "reason": f"{path} is not a file of the project"})
             n += 1
             continue
+        if isinstance(f, list):
+            # 2026-12-31: "CHANGELOG.md:5" in a workspace with several: right when exactly one has the quote there
+            f = _the_one(f, a, b, q) if q and len(f) <= 20 else None
+            if f is None:
+                f = "many"
         if f == "many":
             wrong.append({"cite": cite, "reason": f"{path} names more than one file: give the path from the "
                                                   f"project's folder"})

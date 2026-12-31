@@ -12,7 +12,8 @@ from . import citecheck, diffcheck
 
 CITE_TRIES = 2                                 # records refused for wrong citations before one is kept as is
 
-MAX_LINES = 400
+MAX_LINES = 150
+MAX_CHARS = 8000            # 2026-12-31: one read of 400 long lines rode along in every later step: token cap hit
 TOOLS = ("read", "grep", "glob", "write_record", "propose_diff")
 
 
@@ -100,15 +101,17 @@ class Tools:
             sliced = all_lines[start - 1 : end_index]
             numbered = [f"{i}: {line}" for i, line in enumerate(sliced, start=start)]
             result_text = "\n".join(numbered)
-            if len(sliced) > MAX_LINES:
-                capped = sliced[:MAX_LINES]
-                capped_numbered = [f"{i}: {line}" for i, line in enumerate(capped, start=start)]
-                result_text = "\n".join(capped_numbered)
-                note_start = start + MAX_LINES
+            keep, size = 0, 0
+            for line in numbered[:MAX_LINES]:
+                if keep and size + len(line) + 1 > MAX_CHARS:
+                    break                               # always at least one line
+                keep, size = keep + 1, size + len(line) + 1
+            if keep < len(sliced):
+                note_start = start + keep
                 return {
                     "ok": True,
-                    "text": result_text,
-                    "note": f"{len(sliced) - MAX_LINES} more lines not sent: read again with start={note_start}",
+                    "text": "\n".join(numbered[:keep]),
+                    "note": f"{len(sliced) - keep} more lines not sent: read again with start={note_start}",
                 }
             return {"ok": True, "text": result_text}
         except Exception as e:
@@ -152,7 +155,13 @@ class Tools:
                 continue
         hits.sort(key=lambda t: (t[0], t[1]))
         hits_str = [f"{rel}:{ln}: {txt}" for rel, ln, txt in hits[:200]]
-        return {"ok": True, "hits": hits_str}
+        # 2026-12-31 (M23 card B): the model miscounted 59 hits as 42; OpenCode's grep says "Found 59 matches"
+        out = {"ok": True, "count": len(hits), "hits": hits_str,
+               "note": f"{len(hits)} matching line{'' if len(hits) == 1 else 's'} in "
+                       f"{len({h[0] for h in hits})} file{'' if len({h[0] for h in hits}) == 1 else 's'}"}
+        if len(hits) > 200:
+            out["note"] += ": only the first 200 are listed"
+        return out
 
     def glob(self, pattern):
         """Glob for files inside the project, skipping hidden parts."""

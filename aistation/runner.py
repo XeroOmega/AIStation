@@ -108,6 +108,7 @@ def run(
     required_asked = False
     steps = 0
     total_tokens = 0
+    last_prompt = 0                                     # the prompt size at the previous call
     stopped = ""
     ok = False
 
@@ -141,7 +142,14 @@ def run(
             ok = False
             break
         usage = reply.get("usage") or {}
-        total_tokens += usage.get("total_tokens") or 0
+        pt, ct = usage.get("prompt_tokens"), usage.get("completion_tokens")
+        if isinstance(pt, int) and isinstance(ct, int):
+            # 2026-12-31 (M23 card B): only what is NEW counts: the reply + how much the prompt grew. The history
+            # sent again is cached by Ollama; counting it again hit 120000 after 8 steps of a 15k context.
+            total_tokens += ct + max(0, pt - last_prompt)
+            last_prompt = pt
+        else:
+            total_tokens += usage.get("total_tokens") or 0
         calls = reply.get("tool_calls") or []           # some servers send null
 
         assistant_content = reply.get("content")

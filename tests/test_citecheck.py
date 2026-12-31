@@ -65,6 +65,23 @@ class Check(unittest.TestCase):
         self.assertEqual(r["wrong"][0]["reason"], "the quote is not at Team Project WIP.txt:1: it is at line 3")
         self.assertIn("is not a file", cc.check(str(self.p), "Other WIP.txt:1")["wrong"][0]["reason"])
 
+    def test_a_short_name_of_several_files_picks_the_one_with_the_quote(self):   # 2026-12-31 card C
+        for d, first in (("a", "- Windows+ item descriptions"), ("b", "- something else")):
+            (self.p / d).mkdir()
+            (self.p / d / "CHANGELOG.md").write_text(f"# Log\n\n{first}\n")
+        self.assertTrue(cc.check(str(self.p), 'CHANGELOG.md:3 "- Windows+ item descriptions"')["ok"])
+        r = cc.check(str(self.p), 'CHANGELOG.md:3 "- nowhere at all"')
+        self.assertIn("names more than one file", r["wrong"][0]["reason"])
+        (self.p / "b" / "CHANGELOG.md").write_text("# Log\n\n- Windows+ item descriptions\n")   # both have it
+        self.assertIn("names more than one file", cc.check(str(self.p), 'CHANGELOG.md:3 "- Windows+ item descriptions"')
+                      ["wrong"][0]["reason"])
+        self.assertIn("names more than one file", cc.check(str(self.p), "CHANGELOG.md:3")["wrong"][0]["reason"])
+
+    def test_an_escaped_quote_over_two_lines(self):                  # 2026-12-31 card C
+        (self.p / "c.md").write_text('# L\n- codes ("#YPhysical\n  Accuracy#W" showed as typed).\n')
+        r = cc.check(str(self.p), 'c.md:2: "- codes (\\"#YPhysical\n   Accuracy#W\\" showed as typed)."')
+        self.assertEqual((r["checked"], r["wrong"]), (1, []))
+
     def test_a_literal_backslash_n_in_a_quote(self):                    # 2026-12-30 job 5
         r = cc.check(str(self.p), 'TODO.md:3 "- [ ] Core Pack 1.4.0: HUD Layout Editor moves the HUD; Smooth Fields on, '
                                   'then\\n      Softness/Quality change live."')
