@@ -8,7 +8,7 @@ import socket
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from .. import lan, nodes
+from .. import lan, mdview, nodes
 from .. import opencode_api as oc
 from .common import bg, esc
 
@@ -60,6 +60,19 @@ class OpenCodeTab:
         buf = self.feed.get_buffer()
         buf.create_tag("you", weight=700, pixels_above_lines=10)
         buf.create_tag("ai", pixels_above_lines=6)
+        # Markdown from mdview (2027-01-01: the raw ```sh / ** were shown as characters)
+        buf.create_tag("code", family="monospace", paragraph_background="rgba(127,127,127,0.16)",
+                       left_margin=18, right_margin=8)
+        buf.create_tag("codelang", foreground="#8a8a8a", scale=0.8, left_margin=18,
+                       paragraph_background="rgba(127,127,127,0.16)")
+        buf.create_tag("icode", family="monospace", background="rgba(127,127,127,0.22)")
+        buf.create_tag("bold", weight=700)
+        buf.create_tag("italic", style=Pango.Style.ITALIC)
+        buf.create_tag("h1", weight=700, scale=1.4, pixels_above_lines=10)
+        buf.create_tag("h2", weight=700, scale=1.2, pixels_above_lines=8)
+        buf.create_tag("h3", weight=700, scale=1.05, pixels_above_lines=6)
+        buf.create_tag("link", foreground="#3584e4", underline=Pango.Underline.SINGLE)
+        self.text_mark = buf.create_mark("text", buf.get_end_iter(), True)   # where the streaming AI text begins
         buf.create_tag("tool", foreground="#8a8a8a", pixels_above_lines=2)
         buf.create_tag("ask", foreground="#c97a00", weight=700, pixels_above_lines=6)
         buf.create_tag("note", foreground="#8a8a8a", style=Pango.Style.ITALIC)
@@ -182,15 +195,17 @@ class OpenCodeTab:
         if kind == "delta":
             if not self.in_text:
                 self._append("\n", "ai")
+                buf = self.feed.get_buffer()
+                buf.move_mark(self.text_mark, buf.get_end_iter())
                 self.in_text = True
             self._append(text, "ai")
         elif kind == "end":
-            self.in_text = False
+            self._end_text()
         elif kind == "line":
-            self.in_text = False
+            self._end_text()
             self._append("\n" + text, "tool")
         elif kind == "ask":
-            self.in_text = False
+            self._end_text()
             self._append("\n" + text, "ask")
         elif kind == "status":
             self._mark_busy(sid, text == "working")
@@ -287,14 +302,15 @@ class OpenCodeTab:
                 return
             buf = self.feed.get_buffer()
             buf.set_text("")
-            self.in_text = False
+            self._end_text()
             for m in msgs:
                 for who, text in oc.message_lines(m):
                     if who == "you":
                         self._append("\n\nYou: ", "you")
                         self._append(text, "you")
                     elif who == "ai":
-                        self._append("\n" + text, "ai")
+                        self._append("\n", "ai")
+                        self._append_md(text)
                     else:
                         self._append("\n" + text, "tool")
             self._note("(live from here)")
@@ -504,6 +520,27 @@ class OpenCodeTab:
                                     lambda _r: self.win.toast("Interrupted"), self.win.error), destructive=True)
 
     # ---------- the feed text ----------
+    def _append_md(self, text):
+        """An AI text, formatted (mdview): each piece with "ai" + its own tags."""
+        buf = self.feed.get_buffer()
+        for piece, tags in mdview.spans(text):
+            buf.insert_with_tags_by_name(buf.get_end_iter(), piece, "ai", *tags)
+        buf.move_mark(self.end_mark, buf.get_end_iter())
+        self.feed.scroll_mark_onscreen(self.end_mark)
+
+    def _end_text(self):
+        """The streamed AI text is complete: replace its plain text with the formatted one."""
+        if not self.in_text:
+            return
+        self.in_text = False
+        buf = self.feed.get_buffer()
+        start, end = buf.get_iter_at_mark(self.text_mark), buf.get_end_iter()
+        text = buf.get_text(start, end, False)
+        if not any(c in text for c in "`*#["):
+            return                                      # nothing to format
+        buf.delete(start, end)
+        self._append_md(text)
+
     def _append(self, text, tag):
         buf = self.feed.get_buffer()
         buf.insert_with_tags_by_name(buf.get_end_iter(), text, tag)
@@ -511,7 +548,7 @@ class OpenCodeTab:
         self.feed.scroll_mark_onscreen(self.end_mark)
 
     def _note(self, text):
-        self.in_text = False
+        self._end_text()
         self._append("\n" + text, "note")
 
     def _set_state(self, text):

@@ -203,6 +203,18 @@ def main():
                     errors.append("the live feed never started")
                 if "live-delta" not in _feed(state["ot"]):
                     errors.append("the live event didn't reach the feed")
+                ot = state["ot"]                          # mdview (2027-01-01): a streamed reply is formatted at its end
+                ot.in_text = False
+                buf = ot.feed.get_buffer()
+                ot._append("\n", "ai"); buf.move_mark(ot.text_mark, buf.get_end_iter()); ot.in_text = True
+                ot._append("The release:\n```sh\ngit push\n```\n**Stop:** `touch STOP`", "ai")
+                ot._end_text()
+                tail = _feed(ot)[-60:]
+                if "```" in tail or "**" in tail:
+                    errors.append(f"markdown left raw in the feed: {tail!r}")
+                it = buf.get_end_iter(); it.backward_chars(3)
+                if "icode" not in [t.props.name for t in it.get_tags()]:
+                    errors.append("the inline code has no icode tag")
             elif n == 16:
                 w.set_face("simple")
                 sp = w.simple
