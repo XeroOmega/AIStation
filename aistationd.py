@@ -21,6 +21,49 @@ from aistation import daemon, lan, nodes, ollama_api, power, roles, team, upload
 from aistation.node_api import NodeClient, NodeError
 
 
+def push_local(port):
+    """--push-local: tests, pack, send to the hub (2027-01-01)."""
+    import subprocess
+    import tempfile
+    from aistation import __version__, update
+    from aistation.request import hub_host
+    root = pathlib.Path(__file__).resolve().parent
+    if not (root / ".git").exists():
+        print("only the commander's git checkout sends local builds (this is an installed copy)", file=sys.stderr)
+        return 1
+    host = hub_host()
+    if not host:
+        print("no hub set on this machine (Settings, or state/config.json \"hub\")", file=sys.stderr)
+        return 1
+    print("running the full test suite first ...", flush=True)
+    r = subprocess.run([sys.executable, "-W", "error::ResourceWarning", "-m", "unittest", "discover", "-s", "tests",
+                        "-t", "."], cwd=root, capture_output=True, text=True)
+    tail = (r.stderr or "").strip().splitlines()[-3:]
+    if r.returncode != 0:
+        print("not sent: the tests fail:\n  " + "\n  ".join(tail), file=sys.stderr)
+        return 1
+    print("  " + " ".join(tail))
+    c = NodeClient(host, port)
+    try:
+        have = c.update_info()
+    except NodeError as e:
+        print(f"the hub didn't answer ({e})", file=sys.stderr)
+        return 1
+    same = have and update.version_tuple(have.get("version")) == update.version_tuple(__version__)
+    build = update.build_of(have) + 1 if same else 1
+    with tempfile.TemporaryDirectory() as t:
+        arch = pathlib.Path(t) / f"AIStation-v{__version__}-b{build}.tar.gz"
+        try:
+            names = update.pack_local(arch, root)
+            o = c.update_push(arch, __version__, build)
+        except (update.UpdateError, NodeError) as e:
+            print(f"not sent: {e}", file=sys.stderr)
+            return 1
+    print(f"sent {len(names)} files: the hub now offers {update.label(o)}; awake machines were told to check "
+          f"(each installs when idle)")
+    return 0
+
+
 def main():
     p = argparse.ArgumentParser(description="AIStation LAN node")
     p.add_argument("--bind", default="0.0.0.0")
@@ -93,9 +136,23 @@ def main():
     p.add_argument("--wol-check", action="store_true",
                    help="is THIS machine ready to be woken by Wake-on-LAN? (read-only; ethtool's lines need root: "
                         "sudo ethtool <iface> > /tmp/ethtool.txt, then add --ethtool /tmp/ethtool.txt)")
+    p.add_argument("--push-local", action="store_true",
+                   help="the commander's checkout only: run the full test suite, then send this code to the hub as a "
+                        "local build (no GitHub release needed); the hub hands it out like a release")
+    p.add_argument("--allow-push", metavar="MACHINE",
+                   help="on the hub: take local builds from MACHINE (its name or address; again = add another)")
     p.add_argument("--ethtool", help="a file with `sudo ethtool <iface>`'s output (for --wol-check)")
     a = p.parse_args()
 
+    if a.allow_push:
+        cur = roles.setting("local_builds_from", [])
+        cur = [x for x in cur if isinstance(x, str)] if isinstance(cur, list) else []
+        if a.allow_push not in cur:
+            roles.set_setting("local_builds_from", cur + [a.allow_push])
+        print(f"this hub now takes local builds from: {', '.join(roles.setting('local_builds_from'))}")
+        return 0
+    if a.push_local:
+        return push_local(a.port)
     if a.wol_check:
         from aistation import wolhere
         sys.exit(wolhere.check_here(a.ethtool))

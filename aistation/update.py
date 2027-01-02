@@ -8,6 +8,10 @@
   backed up to state/backups/update-<old version>-<time>/. The daemon then restarts itself (systemd).
 - Never updated automatically: a git checkout (a developer's copy: `.git` here), a machine whose setting
   "auto_update" is false (Settings), and a machine with a job running or queued (it's tried again later).
+- Local builds (2027-01-01): the commander's git checkout can send its code straight to the hub
+  (`aistationd.py --push-local`, after the full test suite passes; only from a checkout; the hub takes them only from
+  machines in its setting "local_builds_from"). A build is "<version> build N": newer than <version> itself, older
+  than the next version, so a GitHub release takes over again. The hub offers it like a release.
 - Never touched: KEEP (state/, .ai/, .work/, dist/, ... : each machine's own data and notes).
 The repo: setting "update_repo" ("owner/name"), else the UPDATE_REPO file shipped next to aistationd.py.
 """
@@ -103,6 +107,32 @@ def _status(**kw):
 
 
 # --- the archive -------------------------------------------------------------------------------------------------
+def build_of(o):
+    b = (o or {}).get("build", 0)
+    return b if isinstance(b, int) and not isinstance(b, bool) and b >= 0 else 0
+
+
+def installed_build():
+    """This machine's local-build number for its version (0: a release)."""
+    try:
+        b = json.loads((MINE / "build.json").read_text())
+        return build_of(b) if b.get("version") == __version__ else 0
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
+def newer_offer(o, version=None, build=None):
+    """Is the hub's offer newer than what runs here? (version, build), a release being build 0."""
+    have = version_tuple(version or __version__)
+    got = version_tuple((o or {}).get("version"))
+    mine = installed_build() if build is None else build
+    return bool(got and have and (got, build_of(o)) > (have, mine))
+
+
+def label(o):
+    return f"{o.get('version')} build {build_of(o)}" if build_of(o) else str(o.get("version"))
+
+
 def check_archive(path, want_version):
     """A release archive must: be a .tar.gz with ONE top folder, hold only folders and plain files (no links,
     devices, absolute paths or ..), stay under MAX_UNPACKED, have aistationd.py, and say `want_version` in
@@ -219,8 +249,10 @@ def hub_fetch(repo_name=None, opener=_open):
     if not tag:
         return f"{repo_name} has no vX.Y.Z tag yet"
     have = offer()
-    if have.get("tag") == tag:
-        return f"the hub already has {tag}"
+    if have.get("tag") == tag or (version_tuple(have.get("version")) or ()) > (version_tuple(tag) or ()) or (
+            build_of(have) and version_tuple(have.get("version")) == version_tuple(tag)):
+        return f"the hub already has {tag} (or a newer local build: {label(have)})" if have.get("tag") != tag \
+            else f"the hub already has {tag}"
     HUB_DIR.mkdir(parents=True, exist_ok=True)
     name = f"AIStation-{tag}.tar.gz"
     part = HUB_DIR / (name + ".part")
@@ -250,6 +282,59 @@ def hub_fetch(repo_name=None, opener=_open):
             old.unlink(missing_ok=True)
     team.log(f"update: the hub fetched {tag} from GitHub ({o['size']} bytes)")
     return f"the hub fetched {tag}"
+
+
+def hub_take_local(path, version, build):
+    """Hub: takes a local build (an uploaded archive) as its offer. Checked like a release; it must be newer than
+    what the hub offers now. Returns the new offer. Raises UpdateError with the reason."""
+    if not version_tuple(version) or not isinstance(build, int) or isinstance(build, bool) or build < 1:
+        raise UpdateError("a local build needs a version X.Y.Z and a build number of 1 or more")
+    have = offer()
+    if have and not newer_offer({"version": version, "build": build}, have.get("version"), build_of(have)):
+        raise UpdateError(f"the hub already offers {label(have)}: {version} build {build} isn't newer")
+    if pathlib.Path(path).stat().st_size > MAX_ARCHIVE:
+        raise UpdateError(f"the build is bigger than {MAX_ARCHIVE >> 20} MB")
+    check_archive(path, version)
+    HUB_DIR.mkdir(parents=True, exist_ok=True)
+    name = f"AIStation-v{version}-b{build}.tar.gz"
+    shutil.copyfile(path, HUB_DIR / (name + ".part"))
+    os.replace(HUB_DIR / (name + ".part"), HUB_DIR / name)
+    o = {"version": version, "build": build, "tag": f"v{version}+b{build}", "name": name, "local": True,
+         "size": (HUB_DIR / name).stat().st_size, "sha256": _sha256(HUB_DIR / name),
+         "fetched": time.strftime("%Y-%m-%d %H:%M")}
+    (HUB_DIR / "latest.json.tmp").write_text(json.dumps(o, indent=2))
+    os.replace(HUB_DIR / "latest.json.tmp", HUB_DIR / "latest.json")
+    for old in HUB_DIR.glob("AIStation-v*.tar.gz"):
+        if old.name != name:
+            old.unlink(missing_ok=True)
+    team.log(f"update: the hub took local build {version} build {build} ({o['size']} bytes)")
+    return o
+
+
+PACK_DIRS = ("aistation", "tests", "kit", "setup")     # untracked files are packed only from these
+
+
+def pack_local(dest, root=ROOT, run=subprocess.run):
+    """The commander's checkout -> a release-shaped archive at dest (one top folder; the tracked files plus new,
+    not-ignored ones in PACK_DIRS; never KEEP). Raises UpdateError."""
+    root = pathlib.Path(root)
+    if not (root / ".git").exists():
+        raise UpdateError("only a git checkout (the commander's working copy) sends local builds")
+
+    def git(*args):
+        r = run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            raise UpdateError(f"git {' '.join(args)} failed: {r.stderr.strip()[-200:]}")
+        return [x for x in r.stdout.split("\0") if x]
+    names = set(git("ls-files", "-z"))
+    names |= {n for n in git("ls-files", "-z", "-o", "--exclude-standard")
+              if pathlib.PurePosixPath(n).parts[0] in PACK_DIRS}
+    names = sorted(n for n in names if pathlib.PurePosixPath(n).parts[0] not in KEEP
+                   and "__pycache__" not in n and (root / n).is_file() and not (root / n).is_symlink())
+    with tarfile.open(dest, "w:gz") as tf:
+        for n in names:
+            tf.add(root / n, arcname=f"AIStation-local/{n}", recursive=False)
+    return names
 
 
 # --- every machine: install ---------------------------------------------------------------------------------------
@@ -330,7 +415,7 @@ def node_check(client, root=ROOT, busy=lambda: None, restart=None):
     except Exception as e:
         _status(note=f"the hub didn't answer ({e})")
         return f"the hub didn't answer ({e})"
-    if not o or not newer(o.get("version")):
+    if not o or not newer_offer(o):
         note = f"up to date ({__version__})" if o else "the hub has no release yet"
         _status(latest=o.get("version") if o else None, note=note)
         return note
@@ -345,6 +430,7 @@ def node_check(client, root=ROOT, busy=lambda: None, restart=None):
         path = client.update_download(o, MINE)
         note = install(path, o["version"], root)
         path.unlink(missing_ok=True)
+        (MINE / "build.json").write_text(json.dumps({"version": o["version"], "build": build_of(o)}))
     except Exception as e:
         _status(latest=o["version"], note=f"installing {o['version']} failed: {e}")
         team.log(f"update: installing {o['version']} failed: {e}")

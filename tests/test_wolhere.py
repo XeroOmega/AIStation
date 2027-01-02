@@ -15,7 +15,10 @@ class CheckHere(unittest.TestCase):                             # 2027-01-01: ai
                 return "Wired connection 1:lo0x:802-3-ethernet\nlo:lo:loopback\n"
             return nm
         real_exists = Path.exists
-        with tempfile.TemporaryDirectory() as t, mock.patch.object(wolhere, "_run", side_effect=fake), \
+        t = tempfile.mkdtemp()
+        Path(t, "eth.txt").write_text(eth_text or "")
+        self.addCleanup(lambda: (Path(t, "eth.txt").unlink(), Path(t).rmdir()))
+        with mock.patch.object(wolhere, "_run", side_effect=fake), \
                 mock.patch.object(Path, "exists", lambda p: True if "lo0x" in str(p) else real_exists(p)), \
                 mock.patch.object(Path, "read_text", lambda p, *a, **k: "enabled\n" if "lo0x" in str(p)
                                   else eth_text):

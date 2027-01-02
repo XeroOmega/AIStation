@@ -333,6 +333,37 @@ class Node:
         except KeyError:
             raise ApiError(404, "the hub doesn't offer that release")
 
+    def update_push(self, body, who):
+        """Hub: a local build from the commander's checkout (2027-01-01): {upload, version, build}. Only from machines
+        in the hub's setting "local_builds_from" (set there with `aistationd.py --allow-push NAME`)."""
+        self._hub()
+        from . import nodes as _nodes, update
+        from .node_api import NodeClient
+        allowed = roles.setting("local_builds_from", [])
+        ips = set()
+        for h in allowed if isinstance(allowed, list) else []:
+            try:
+                ips.add(lan.resolve_lan(h))
+            except RuntimeError:
+                pass
+        if who not in ips:
+            raise ApiError(403, "this hub takes local builds only from the machines in its setting "
+                                "local_builds_from (on the hub: aistationd.py --allow-push <this machine>)")
+        try:
+            path = uploads.path(body.get("upload") if isinstance(body.get("upload"), str) else "")
+        except KeyError:
+            raise ApiError(400, "no such upload: send the build first")
+        try:
+            o = update.hub_take_local(path, body.get("version"), body.get("build"))
+        except update.UpdateError as e:
+            raise ApiError(400, str(e))
+        finally:
+            uploads.discard(path.parent.name)
+        import threading as _t
+        _t.Thread(target=update.poke_nodes, args=(_nodes.load(), lambda n: NodeClient(n["host"], n.get("port", lan.PORT))),
+                  daemon=True, name="aistation-update-pushpoke").start()
+        return o
+
     def update_now(self, body, who):
         """This machine only (the app's "Check now"): check the hub for an update in the background."""
         if who not in ("127.0.0.1", "::1"):
@@ -495,6 +526,7 @@ def make_server(bind, port, secret, node=None, allow=lan.is_lan):
               ("POST", "/v1/update/info"): node.update_info,
               ("POST", "/v1/update/file"): node.update_file,
               ("POST", "/v1/update/now"): node.update_now,
+              ("POST", "/v1/update/push"): node.update_push,
               ("POST", "/v1/update/poke"): node.update_poke,
               ("POST", "/v1/work"): node.work,
               ("POST", "/v1/work/stop"): node.work_stop,

@@ -44,6 +44,10 @@ Every machine comes to the newest **tagged release** by itself:
 - Never touched: `state/` (settings, secret, profiles, results), `.ai/` and other local notes.
 - Not updated automatically: a git checkout, or a machine where Settings > "Install updates automatically" is off.
 - Now, instead of waiting: Settings > Check now, or `python3 aistationd.py --update`.
+- Local builds, between GitHub releases (the commander): `python3 aistationd.py --push-local` in your git checkout
+  runs the full test suite, then sends the code to the hub as "<version> build N"; the hub hands it out like a
+  release (each machine installs when idle), and the next GitHub release takes over again. Once, on the hub:
+  `python3 aistationd.py --allow-push <your machine>` (the hub refuses builds from any other machine).
 
 ## Settings and uninstalling
 

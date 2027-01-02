@@ -3,6 +3,13 @@
 What changed for the people using AIStation, newest first. (Made 2027-01-01 from the git history; kept up to date
 from now on.)
 
+## 0.16.2 (2027-01-01)
+- Local builds: `aistationd.py --push-local` sends the commander's checkout to the hub after the full test suite
+  passes, as "<version> build N", and the hub hands it out like a release; `--allow-push` on the hub says from which
+  machine. No GitHub release needed for every small change.
+- `--wol-check`: a missing `--ethtool` file is said in plain words (was a traceback), and the PCI wakeup problem
+  comes with the exact commands (now, and a udev rule to keep it).
+
 ## 0.16.1 (2027-01-01)
 - Spellcheck in the OpenCode tab's prompt box: red lines under unknown words, right-click for suggestions and "Add
   to dictionary". Settings > Spellcheck picks the language (Auto or a dictionary in `/usr/share/dict`). Common

@@ -277,5 +277,78 @@ class Poke(Base):
             node.update_poke({}, "127.0.0.1")              # no hub set: nobody may
 
 
+
+class LocalBuilds(Base):                                        # 2027-01-01: the commander's checkout -> the hub
+    def take(self, build, version=__version__):
+        return update.hub_take_local(self.file(archive(version, top="AIStation-local"), f"b{build}.tar.gz"),
+                                     version, build)
+
+    def test_the_hub_takes_newer_builds_only(self):
+        with self.assertRaisesRegex(update.UpdateError, "build number of 1 or more"):
+            self.take(0)
+        o = self.take(1)
+        self.assertEqual((o["build"], o["local"], o["tag"]), (1, True, f"v{__version__}+b1"))
+        self.assertEqual(update.label(o), f"{__version__} build 1")
+        with self.assertRaisesRegex(update.UpdateError, "isn't newer"):
+            self.take(1)
+        self.assertEqual(self.take(2)["build"], 2)
+        self.assertEqual(len(list(update.HUB_DIR.glob("*.tar.gz"))), 1)            # the old build is gone
+        with self.assertRaisesRegex(update.UpdateError, "says version"):            # checked like a release
+            update.hub_take_local(self.file(archive(NEW), "x.tar.gz"), __version__, 3)
+
+    def test_github_keeps_a_newer_local_build_and_a_newer_release_wins(self):
+        self.take(2)
+        same = FakeGitHub([f"v{__version__}"], archive(__version__))
+        self.assertIn("newer local build", update.hub_fetch("someone/AIStation", same))
+        self.assertEqual(update.offer()["build"], 2)
+        self.assertEqual(update.hub_fetch("someone/AIStation", FakeGitHub([TAG], archive())), f"the hub fetched {TAG}")
+        self.assertEqual(update.build_of(update.offer()), 0)
+        self.assertFalse(update.newer_offer({"version": NEW, "build": 0}, NEW, 0))
+        self.assertTrue(update.newer_offer({"version": NEW, "build": 1}, NEW, 0))
+        self.assertFalse(update.newer_offer({"version": __version__, "build": 9}, NEW, 0))
+
+    def test_a_machine_installs_a_build_of_its_own_version_once(self):
+        (self.root / "aistation" / "__init__.py").write_text(f'__version__ = "{__version__}"\n')
+        self.take(1)
+        note = update.node_check(update.LocalHub(), self.root, restart=lambda: None)
+        self.assertIn(f"installed {__version__}", note)
+        self.assertEqual(update.installed_build(), 1)
+        self.assertIn("up to date", update.node_check(update.LocalHub(), self.root, restart=lambda: None))
+
+    def test_pack_takes_code_not_data(self):
+        root = self.d / "checkout"
+        for rel in ("aistationd.py", "aistation/__init__.py", "aistation/new.py", "notes.txt", "state/secret",
+                    "handoff.md", "extra todo.txt", "aistation/__pycache__/x.pyc"):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text("x")
+        (root / ".git").mkdir()
+
+        class R:
+            def __init__(self, out):
+                self.returncode, self.stdout, self.stderr = 0, out, ""
+
+        def run(cmd, **kw):
+            if "-o" in cmd:                                   # untracked, not ignored
+                return R("aistation/new.py\0extra todo.txt\0")
+            return R("aistationd.py\0aistation/__init__.py\0notes.txt\0state/secret\0handoff.md\0"
+                     "aistation/__pycache__/x.pyc\0")
+        names = update.pack_local(self.d / "out.tar.gz", root, run=run)
+        self.assertEqual(names, ["aistation/__init__.py", "aistation/new.py", "aistationd.py", "notes.txt"])
+        with tarfile.open(self.d / "out.tar.gz") as tf:
+            self.assertTrue(all(n.startswith("AIStation-local/") for n in tf.getnames()))
+        (root / ".git").rmdir()
+        with self.assertRaisesRegex(update.UpdateError, "only a git checkout"):
+            update.pack_local(self.d / "o2.tar.gz", root, run=run)
+
+    def test_the_hub_takes_pushes_only_from_allowed_machines(self):
+        node = daemon.Node(jobs=False)
+        node.hub = object()
+        roles.set_setting("local_builds_from", ["192.168.1.20"])
+        with self.assertRaisesRegex(daemon.ApiError, "only from the machines"):
+            node.update_push({"upload": "up_0000000000000000", "version": __version__, "build": 1}, "192.168.1.30")
+        with self.assertRaisesRegex(daemon.ApiError, "no such upload"):
+            node.update_push({"upload": "up_0000000000000000", "version": __version__, "build": 1}, "192.168.1.20")
+
+
 if __name__ == "__main__":
     unittest.main()

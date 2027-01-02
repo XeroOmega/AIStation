@@ -190,6 +190,12 @@ class NodeClient:
     def update_poke(self):
         return self._call("POST", "/v1/update/poke", {}, timeout=5)
 
+    def update_push(self, path, version, build, timeout=120):
+        """Sends a local build to the hub (2027-01-01); returns the hub's new offer."""
+        up = self.upload(path, timeout=timeout)
+        return self._call("POST", "/v1/update/push", {"upload": up["upload"], "version": version, "build": build},
+                          timeout=timeout)
+
     def update_now(self):
         return self._call("POST", "/v1/update/now", {})
 

@@ -17,6 +17,10 @@ def _run(cmd):
 
 def check_here(ethtool_file=None):
     """The wired connection NetworkManager has up, checked with wolcheck. Returns 0 ready, 2 not."""
+    if ethtool_file and not Path(ethtool_file).is_file():       # 2027-01-01: a missing file gave a traceback
+        print(f"there's no file {ethtool_file}: make it first with  sudo ethtool <the card's name> > {ethtool_file}  "
+              f"(the card's name: run this without --ethtool, it prints it first, e.g. enp4s0)")
+        return 2
     conns = [ln.split(":") for ln in _run(["nmcli", "-t", "-f", "NAME,DEVICE,TYPE", "connection", "show",
                                             "--active"]).splitlines()]
     wired = [(c[0], c[1]) for c in conns if len(c) == 3 and c[2] == "802-3-ethernet"
@@ -39,6 +43,10 @@ def check_here(ethtool_file=None):
         print(f"{dev} ({name}): {'READY' if r['ready'] else 'not ready' if r['problems'] else 'card unknown'}")
         for pr in r["problems"]:
             print("  - " + pr.replace("<iface>", dev).replace("<conn>", repr(name)))
+            if pr.startswith("the card's PCI device"):       # the concrete commands, not just "a udev rule"
+                print(f"      now:   echo enabled | sudo tee /sys/class/net/{dev}/device/power/wakeup")
+                print(f"      keep:  echo 'ACTION==\"add\", SUBSYSTEM==\"net\", KERNEL==\"{dev}\", "
+                      f"ATTR{{device/power/wakeup}}=\"enabled\"' | sudo tee /etc/udev/rules.d/81-wol.rules")
         if not known:
             print(f"  - the card itself: unknown (ethtool needs root for these lines: run  sudo ethtool {dev} > /tmp/ethtool.txt  then this "
                   f"again with  --ethtool /tmp/ethtool.txt)")
