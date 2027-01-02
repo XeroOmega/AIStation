@@ -6,8 +6,9 @@ import time
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
-from .. import jobs, profiles, request
+from .. import jobs, profiles, request, roles
 from .common import bg, esc
+from .session_pane import SessionPane
 
 RECIPES = pathlib.Path.home() / "AIStation-recipes"
 AUTO = "Let AIStation guess"
@@ -64,6 +65,35 @@ class SimplePage:
         self.page.add(self.recipes)
         self.listed = []
         self.fill_lists()
+
+        # the session pane (2027-01-01): left or right of the page, or off; remembered per machine
+        self.pane = SessionPane(win)
+        self.paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, wide_handle=True,
+                               shrink_start_child=False, shrink_end_child=False)
+        self.widget = self.paned
+        self.pane_toggle = Gtk.ToggleButton(icon_name="view-dual-symbolic", valign=Gtk.Align.CENTER,
+                                            tooltip_text="Show the session pane (answers and questions only)")
+        ask.set_header_suffix(self.pane_toggle)
+        self.pane.flip.connect("clicked", lambda _b: self.place("left" if self.side == "right" else "right"))
+        side = roles.setting("simple_pane", "right")
+        self.side = side if side in ("left", "right") else "right"
+        self.place(side if side in ("left", "right", "off") else "right")
+        self.pane_toggle.connect("toggled", lambda b: self.place(self.side if b.get_active() else "off"))
+
+    def place(self, where):
+        """'left', 'right' or 'off': where the session pane sits (saved)."""
+        self.paned.set_start_child(None)
+        self.paned.set_end_child(None)
+        if where == "off":
+            self.paned.set_start_child(self.page)
+        else:
+            self.side = where
+            first, second = (self.page, self.pane.widget) if where == "right" else (self.pane.widget, self.page)
+            self.paned.set_start_child(first)
+            self.paned.set_end_child(second)
+            self.pane.reload()
+        self.pane_toggle.set_active(where != "off")
+        roles.set_setting("simple_pane", where)
 
     # ---------- asking ----------
     def _guess(self, *_):

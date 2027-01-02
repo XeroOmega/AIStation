@@ -147,3 +147,26 @@ class Run(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Grounded(unittest.TestCase):                              # 2027-01-01: card 18 wired next to reviewcheck
+    DIFF = "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a = 1\n+total = count + 1\n"
+    CARD = "The function must return the count plus one and never print anything."
+
+    def test_card_claims_must_quote_the_card(self):
+        from aistation import agent_pair
+        rv = {"verdict": "CHANGES", "approve": False, "findings": [
+            'the card says "must log every call" but `total = count + 1` logs nothing',
+            'the card requires "never print anything" and `total = count + 1` is fine, but rename it',
+            "`total = count + 1` should be `total = count - 1`"]}
+        out = agent_pair.grounded(rv, self.DIFF, self.CARD)
+        self.assertEqual(len(out["findings"]), 2)
+        self.assertIn("is not in the card", out["dropped"][0]["reason"])
+        self.assertFalse(out["approve"])
+
+    def test_nothing_left_means_no_rejection(self):
+        from aistation import agent_pair
+        rv = {"verdict": "CHANGES", "approve": False,
+              "findings": ['the spec wants "a progress bar" while `total = count + 1` has none']}
+        out = agent_pair.grounded(rv, self.DIFF, self.CARD)
+        self.assertEqual((out["approve"], out.get("unproven"), out["findings"]), (True, True, []))

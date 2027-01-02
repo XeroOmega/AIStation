@@ -12,6 +12,8 @@ from .jobs_tab import JobsTab
 from .make_tab import MakeTab
 from .models_tab import ModelsTab
 from .nodes_tab import NodesTab
+from .offline_tab import OfflineTab
+from .sidebar import Sidebar
 from .opencode_tab import OpenCodeTab
 from .settings_tab import SettingsTab
 from .simple_page import SimplePage
@@ -31,7 +33,7 @@ class Window(Adw.ApplicationWindow):
         self.updated.connect("button-clicked", lambda *_: self.restart_app())
         self.stack = Adw.ViewStack()
         header = Adw.HeaderBar()
-        self.switcher = Adw.ViewSwitcher(stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE)
+        self.full_title = Adw.WindowTitle(title="AIStation")     # 2027-01-01: the tabs moved to the sidebar
         self.simple_title = Adw.WindowTitle(title="AIStation", subtitle="Simple")
         refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh")
         refresh.connect("clicked", lambda *_: self.refresh())
@@ -57,7 +59,10 @@ class Window(Adw.ApplicationWindow):
         box.append(self.stack)
         self.stack.set_vexpand(True)
         self.faces = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE, vexpand=True)
-        self.faces.add_named(box, "full")
+        self.body = Gtk.Box()                          # the sidebar (added once the tabs exist) + the tab
+        box.set_hexpand(True)
+        self.body.append(box)
+        self.faces.add_named(self.body, "full")
         view = Adw.ToolbarView(content=self.faces)
         view.add_top_bar(header)
         self.toasts.set_child(view)
@@ -67,9 +72,13 @@ class Window(Adw.ApplicationWindow):
         self._last_err = None
         self.face = "full"
         self.tabs = [ModelsTab(self), MakeTab(self), BenchTab(self), TeamTab(self), NodesTab(self), JobsTab(self),
-                     TerminalTab(self), OpenCodeTab(self), SettingsTab(self)]
+                     OfflineTab(self), TerminalTab(self), OpenCodeTab(self), SettingsTab(self)]
         for t in self.tabs:
             self.stack.add_titled_with_icon(t.widget, t.key, t.title, t.icon)
+        self.sidebar = Sidebar(self.stack, self.tabs, self)
+        self.body.prepend(self.sidebar.widget)
+        self.stack.connect("notify::visible-child-name", lambda *_: self._title_follows())
+        self._title_follows()
         self.simple = SimplePage(self)
         self.faces.add_named(self.simple.widget, "simple")
         default = "simple" if "automation" in roles.roles() else "full"     # a novice's machine starts Simple
@@ -94,6 +103,11 @@ class Window(Adw.ApplicationWindow):
             self.set_face("full")
         self.stack.set_visible_child_name("settings")
 
+    def _title_follows(self):
+        name = self.stack.get_visible_child_name()
+        t = next((t for t in self.tabs if t.key == name), None)
+        self.full_title.set_subtitle(t.title if t else "")
+
     def tabs_by_key(self, key):
         return next(t for t in self.tabs if t.key == key)
 
@@ -102,7 +116,7 @@ class Window(Adw.ApplicationWindow):
         """'simple' (Ask, results, recipes) or 'full' (every tab). Remembered per machine in state/config.json."""
         self.face = face if face in ("simple", "full") else "full"
         self.faces.set_visible_child_name(self.face)
-        self.header.set_title_widget(self.switcher if self.face == "full" else self.simple_title)
+        self.header.set_title_widget(self.full_title if self.face == "full" else self.simple_title)
         self.face_button.set_label("Simple" if self.face == "full" else "Full AIStation")
         self.face_button.set_tooltip_text("Swap to the " + ("simple page" if self.face == "full" else
                                                             "full AIStation with every tab"))

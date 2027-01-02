@@ -6,9 +6,10 @@ Claude's spec and tests (2026-12-29, 2 rounds), the reasons reworded by Claude i
 import inspect
 import os
 import re
+import time
 from pathlib import Path
 
-from . import citecheck, diffcheck
+from . import citecheck, recordname, diffcheck
 
 CITE_TRIES = 2                                 # records refused for wrong citations before one is kept as is
 
@@ -194,16 +195,23 @@ class Tools:
         if not isinstance(text, str):
             return {"ok": False, "reason": "the text must be a string"}
         name_re = re.compile(r"^\d{8}-(?:\d{4}|notime)_(log|bug|find)_[a-z0-9-]+\.md$")
-        if not name_re.fullmatch(name):
-            return {"ok": False, "reason": f"the name {name!r} does not match the record format "
-                                           f"YYYYMMDD-HHMM_<log|bug|find>_<short-title>.md (time may be 'notime'): "
-                                           f"{_name_fault(name)}"}
-        kind = name.split("_", 2)[1]
-        if self.record_kind and kind != self.record_kind:
-            # 2026-12-30: a find card's record came as "log", so the find rules (cite with quotes) never applied
-            fixed = name.replace(f"_{kind}_", f"_{self.record_kind}_", 1)
-            return {"ok": False, "reason": f"this task's record is a {self.record_kind} record, not {kind}: name it "
-                                           f"{fixed}. Nothing was saved."}
+        renamed = None
+        if "/" in name or "\\" in name or ".." in name:    # a path, not a name: refused, never "fixed"
+            return {"ok": False, "reason": f"the name {name!r} is a path: a record name is one file name inside "
+                                           f"your records folder, e.g. 20261230-notime_log_<short-title>.md"}
+        kind_ok = name_re.fullmatch(name) and (not self.record_kind or name.split("_", 2)[1] == self.record_kind)
+        if not kind_ok:
+            # 2027-01-01 (card 19, recordname): a wrong name is FIXED, not refused, and the model is told how; the
+            # kind follows the task (2026-12-30: a find card's "log" record skipped the find rules: the fixed
+            # name is a find, so they apply). Only an unfixable name (empty, no title) is refused.
+            fx = recordname.fix(name, kind=self.record_kind or None, today=time.strftime("%Y%m%d"))
+            if not fx["name"] or not name_re.fullmatch(fx["name"]):
+                why = fx["reason"] or _name_fault(name)
+                return {"ok": False, "reason": f"the name {name!r} does not match the record format "
+                                               f"YYYYMMDD-HHMM_<log|bug|find>_<short-title>.md (time may be "
+                                               f"'notime') and can't be fixed: {why}"}
+            renamed = (fx["name"], fx["changed"])
+            name = fx["name"]
         target = Path(self.out) / ".ai" / "records" / self.agent / name
         if target.exists():
             return {"ok": False, "reason": f"the record {name} already exists: records are new files only, "
@@ -249,6 +257,9 @@ class Tools:
         except Exception as e:
             return {"ok": False, "reason": f"write_record failed: {e}"}
         rel = target.relative_to(self.out).as_posix()
+        if renamed:
+            fixed = f"saved as {renamed[0]} (the name was fixed: {'; '.join(renamed[1])})"
+            note = f"{fixed}; {note}" if note else fixed
         return {"ok": True, "path": rel, **({"note": note} if note else {})}
 
     def propose_diff(self, text):

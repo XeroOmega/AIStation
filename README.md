@@ -178,6 +178,13 @@ Project rules (`P1`, ...) and project standing rules (`S1`, ...) live in each pr
 
 ## Tabs
 
+The tabs sit in a sidebar on the left: names and icons on a wide window, icons only on a narrow one (Settings >
+Tabs: Auto, always names, always icons). Its button at the bottom hides it; the little tab at the left edge brings
+it back.
+
+- **Simple** (the main screen; one header button swaps to the full tabs and back): ask in plain words, pick where
+  results go, see recent results and saved recipes. A session pane beside it (Settings: left / right / off) shows
+  the picked OpenCode session's results.
 - **Models**: everything downloaded (both Ollamas share the files), where each is loaded now, and which helper uses
   it. Download (with progress), Load on GPU / CPU, Unload, Remove (not for a model a helper uses).
 - **Make a helper**: a downloaded model + GPU or RAM + context -> `helper-<name>` (context fixed in; for RAM the GPU
@@ -192,6 +199,14 @@ Project rules (`P1`, ...) and project standing rules (`S1`, ...) live in each pr
 - **Nodes**: this machine and every added LAN machine: host, GPU / RAM, what each slot holds, and whether its Ollama
   can be reached from the LAN. Load a model on a node's GPU or CPU, unload it. Add by IP or name, or **Find** (only
   nodes with our secret answer). The list is `state/nodes.json`; Forget only removes it from the list.
+- **Jobs**: every request on the hub (or this machine's own jobs when the hub is off): state, machine, progress, the
+  reason in plain words; Cancel; Get saves a finished result into the Ask folder.
+- **Offline work**: runs work while nobody is at the machine. *Your projects*: switch a project on and its task
+  cards (`<project>/.ai/offline/*.md`; an optional first line `<!-- aistation: {"record_kind": "bug"} -->` sets the
+  agent job's settings, default a find) go out as read-only agent jobs to the best machine; results land in
+  `.ai/offline/results/<card>/` (with `done.json`), nothing else in the project changes, and a changed card runs
+  again. *AIStation's own cards* is the developer queue (`.work/overnight`). Each has Start, Stop safely (before
+  the next card; Start again resumes) and Stop now.
 - **Terminal**: shells in tabs. **New shell** (this machine), or pick a machine from the Nodes list, type its user
   name (remembered per machine, e.g. `alex`) and **SSH**. It wakes a sleeping machine first. Plain `ssh`, so
   the other machine needs an SSH server (`sudo apt install openssh-server`) and logs you in with its password or
@@ -204,6 +219,15 @@ Project rules (`P1`, ...) and project standing rules (`S1`, ...) live in each pr
   Everything goes through Rune's own `opencode-cli api`, so OpenCode does its own login (its server refuses requests
   without one) and AIStation never sees a token. The feed starts when the tab is first opened and reconnects by
   itself. `python3 tests/check_opencode.py` checks it against the real service, read-only, printing only counts.
+  The conversation shows Markdown formatted in a centred column (its width: the bar's width button, 500 px to the
+  full width, saved); code blocks have a Copy button; a tool call is one grey line, a click shows its details. The
+  bar's View menu: show tool calls, show status notes, compact spacing. **Export** saves the whole session to
+  `<results folder>/sessions/` as an AIStation session file (`.aistation-session.json`, format
+  `aistation-session/1`) plus a Markdown copy, never over an existing file. The prompt box is spellchecked.
+- **Settings**: updates, spellcheck (the language: Auto, detected from what you type, or one of the dictionaries in
+  `/usr/share/dict`; common English words come first among equal suggestions; words you add are kept in
+  `state/spell-words.txt`; right-click a marked word for suggestions), sleeping after work, work files in RAM, the
+  helpers' rules, uninstall.
 
 ## What it never touches
 
@@ -246,6 +270,12 @@ python3 ~/dev/AIStation/aistationd.py --info <other machine's IP>        # from 
 ```
 
 Ports: 11500/tcp (API) and 11501/udp (Find). `python3 aistationd.py --find` lists the nodes that answer.
+
+Once a day the node removes the oldest screenshots over the limits (rule C13) in every project on the machine;
+`python3 aistationd.py --cull-screenshots` does it now.
+
+Wake-on-LAN readiness of this machine (read-only): `python3 aistationd.py --wol-check`. ethtool's lines need root,
+so for the full check run `sudo ethtool <iface> > /tmp/ethtool.txt` first and add `--ethtool /tmp/ethtool.txt`.
 
 ### Every model on the LAN, for everyone
 
@@ -383,6 +413,8 @@ The time left comes from the progress so far, or before any progress shows, from
 | M18-M19 | Work mode: sleep again after work; a working-mode screen when someone comes back | in progress |
 | M16 | Updates: tagged GitHub releases through the hub, installed when idle; Settings + Uninstall | done |
 | M10 | Images job (Z-Image-Turbo on stable-diffusion.cpp) | built; first real run next |
+| M22 | The helpers build, review and test projects while nobody is there: agent jobs, the overnight queue, the Offline work tab | in progress |
+| M23 | AIStation's own runner (the agent loop) so the helpers run without OpenCode; session export (import next) | in progress |
 
 Decisions:
 - **Private LAN only.** Using a model on another machine = that machine's Ollama listens on its LAN address.

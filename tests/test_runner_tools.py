@@ -3,6 +3,7 @@ acceptance tests of the task card): the model that writes runner_tools.py must m
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -106,7 +107,7 @@ class HiddenParent(unittest.TestCase):                                         #
 
 class Reasons(Base):                                                            # review 2026-12-29, findings 3 and 4
     def test_reasons_are_plain_words(self):
-        for r in (self.t.grep("("), self.t.glob(3), self.t.propose_diff("x"), self.t.write_record("bad", "x"),
+        for r in (self.t.grep("("), self.t.glob(3), self.t.propose_diff("x"), self.t.write_record("", "x"),
                   self.t.write_record("20261229-notime_log_a.md", 5),
                   self.t.call("read", ["x"]), self.t.call("read", {"file": "x"}), self.t.read(5)):
             self.assertIs(r["ok"], False)
@@ -130,9 +131,10 @@ class WriteRecord(Base):
         self.refused(self.t.write_record(self.NAME, "again"), "already exists")   # never overwrites
 
     def test_names_are_checked(self):
-        for bad in ("../x.md", "notes.md", "20261229-notime_log_A B.md", "20261229-1234_edit_x.md",
-                    "20261229-notime_log_x.md/..", ""):
+        for bad in ("../x.md", "20261229-notime_log_x.md/..", "a\\b.md", "x..md", ""):   # paths: never fixed
             self.refused(self.t.write_record(bad, "x"), "name")
+        r = self.t.write_record("20261229-notime_log_A B.md", "x")          # 2027-01-01: fixable -> fixed
+        self.assertEqual(r["path"], ".ai/records/builder/20261229-notime_log_a-b.md")
         self.assertTrue(self.t.write_record("20261229-2015_bug_ok-2.md", "x")["ok"])
         self.refused(self.t.write_record(self.NAME, 7), "text")
 
@@ -206,8 +208,10 @@ class RecordKind(Base):                                        # 2026-12-30: a f
     def test_the_kind_is_set_from_outside(self):
         t = rt.Tools(str(self.root), "builder", record_kind="find")
         r = t.write_record("20261230-notime_log_open-todos.md", 'src/a.py:3 "three"')
-        self.refused(r, "this task's record is a find record, not log: name it 20261230-notime_find_open-todos.md")
-        self.assertTrue(t.write_record("20261230-notime_find_open-todos.md", 'src/a.py:3 "three"')["ok"])
+        self.assertTrue(r["ok"])                               # 2027-01-01 (card 19): fixed, not refused
+        self.assertEqual(r["path"], ".ai/records/builder/20261230-notime_find_open-todos.md")
+        self.assertIn("the kind is find, not log", r["note"])
+        self.assertTrue(t.write_record("20261230-notime_find_open-todos-2.md", 'src/a.py:3 "three"')["ok"])
         self.assertTrue(self.t.write_record("20261230-notime_log_x.md", "free")["ok"])           # unset: any kind
 
 
@@ -225,15 +229,22 @@ class ProposeDiff(Base):
         self.assertEqual((self.root / "src" / "a.py").read_text(), "one\ntwo\nthree\nfour\n")   # untouched
 
     def test_a_bad_record_name_says_which_part(self):                  # 2026-12-30: 6 tries, never told why
-        cases = {"20261230-notime_log_window_control.md": "may only have lowercase letters, digits and '-' (not '_')",
-                 "20261230_log_x.md": "after the date comes '-HHMM' or '-notime'",
-                 "20261230-1200_note_x.md": "the kind: log_, bug_ or find_",
-                 "20261230-1200_log_x.txt": "end with .md",
-                 "notes.md": "the date as 8 digits"}
-        for name, words in cases.items():
+        # 2027-01-01 (card 19): fixable names are fixed and saved; the note says how
+        today = time.strftime("%Y%m%d")
+        cases = {"20261230-notime_log_window_control.md": ("20261230-notime_log_window-control.md", "a-z, 0-9"),
+                 "20261230_log_x.md": ("20261230-notime_log_x.md", "added the time"),
+                 "20261230-1200_note_x.md": ("20261230-1200_log_note-x.md", "added the kind"),
+                 "20261230-1200_log_y.txt": ("20261230-1200_log_y-txt.md", "added .md"),
+                 "notes.md": (f"{today}-notime_log_notes.md", "added the date")}
+        for name, (want, words) in cases.items():
             r = self.t.write_record(name, "x")
-            self.refused(r, words)
-        self.assertIn("'window-control'", self.t.write_record("20261230-notime_log_window_control.md", "x")["reason"])
+            self.assertTrue(r["ok"], (name, r))
+            self.assertEqual(r["path"], f".ai/records/builder/{want}")
+            self.assertIn(words, r["note"])
+        for name in ("", "20261230-notime_log_.md", "   "):                        # unfixable: refused with why
+            r = self.t.write_record(name, "x")
+            self.assertIs(r["ok"], False)
+            self.assertIn("can't be fixed", r["reason"]) if name.strip() else None
 
     def test_the_same_diff_twice_is_saved_once(self):                  # 2026-12-30: 3 copies of one diff
         first = self.t.propose_diff(self.DIFF)

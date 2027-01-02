@@ -44,6 +44,37 @@ class SettingsTab:
         up.add(self.auto)
         page.add(up)
 
+        # the tabs' sidebar (2027-01-01)
+        nav = Adw.PreferencesGroup(title="Tabs", description="The tabs sit in a sidebar on the left. Its button at "
+                                                             "the bottom hides it; the little tab at the left "
+                                                             "edge brings it back.")
+        self.nav_codes = ["auto", "full", "icons"]
+        self.nav_row = Adw.ComboRow(title="Show", model=Gtk.StringList.new(
+            ["Auto: names on a wide window, icons on a narrow one", "Always icons and names", "Always icons only"]))
+        cur = roles.setting("nav", "auto")
+        self.nav_row.set_selected(self.nav_codes.index(cur) if cur in self.nav_codes else 0)
+        self.nav_row.connect("notify::selected", lambda r, _p: self._nav(self.nav_codes[r.get_selected()]))
+        nav.add(self.nav_row)
+        page.add(nav)
+
+        # spellcheck (2027-01-01)
+        sc = Adw.PreferencesGroup(title="Spellcheck",
+                                  description="Red wavy lines under unknown words in the message box; right-click "
+                                              "one for suggestions. Auto picks the language from what you type.")
+        from aistation import spell as _spell
+        self.spell_codes = ["auto"] + sorted(_spell.available())
+        names = {"auto": "Auto (detected)", "en_US": "English (US)", "en_GB": "English (UK)", "de": "German",
+                 "de_CH": "German (Switzerland)", "fr": "French", "es": "Spanish", "it": "Italian",
+                 "pt": "Portuguese", "pt_BR": "Portuguese (Brazil)"}
+        self.spell_row = Adw.ComboRow(title="Language",
+                                      model=Gtk.StringList.new([names.get(c, c) for c in self.spell_codes]))
+        cur = roles.setting("spell_lang", "auto")
+        self.spell_row.set_selected(self.spell_codes.index(cur) if cur in self.spell_codes else 0)
+        self.spell_row.connect("notify::selected", lambda r, _p: roles.set_setting(
+            "spell_lang", self.spell_codes[r.get_selected()]))
+        sc.add(self.spell_row)
+        page.add(sc)
+
         # sleep after work
         sl = Adw.PreferencesGroup(title="Sleeping after work",
                                   description="A machine woken for work goes back to sleep this long after its last "
@@ -118,6 +149,12 @@ class SettingsTab:
     def fill(self, gpu, cpu, use):
         """The window's refresh (every tab has one): the page re-reads its own settings."""
         self.refresh()
+
+    def _nav(self, code):
+        roles.set_setting("nav", code)
+        sb = getattr(self.win, "sidebar", None)
+        if sb:
+            sb.apply()
 
     def refresh(self):
         s = update.status()

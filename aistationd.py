@@ -87,7 +87,29 @@ def main():
                    "asker names none (one installed here, with tool calls, e.g. gpt-oss); \"\" unsets it")
     p.add_argument("--roles", metavar="LIST", help="set this machine's roles, e.g. image,video or hub "
                                                      f"(choices: {', '.join(roles.ROLES)}; '' for none)")
+    p.add_argument("--cull-screenshots", action="store_true",
+                   help="now: remove the oldest screenshots over the limits (rule C13: 100 / runs 300 / keep 50) in "
+                        "every project on this machine (the daemon also does it once a day)")
+    p.add_argument("--wol-check", action="store_true",
+                   help="is THIS machine ready to be woken by Wake-on-LAN? (read-only; ethtool's lines need root: "
+                        "sudo ethtool <iface> > /tmp/ethtool.txt, then add --ethtool /tmp/ethtool.txt)")
+    p.add_argument("--ethtool", help="a file with `sudo ethtool <iface>`'s output (for --wol-check)")
     a = p.parse_args()
+
+    if a.wol_check:
+        from aistation import wolhere
+        sys.exit(wolhere.check_here(a.ethtool))
+    if a.cull_screenshots:
+        from aistation import kit, screenshots
+        total = 0
+        for proj in kit.projects_here():
+            r = screenshots.cull_project(proj)
+            n = sum(len(v) for v in r.get("removed", {}).values())
+            total += n
+            print(f"{proj}: removed {n}" + (" (" + ", ".join(f"{k} {len(v)}" for k, v in r["removed"].items() if v)
+                                           + ")" if n else ""))
+        print(f"done: {total} removed")
+        return 0
 
     if a.commander:
         import getpass

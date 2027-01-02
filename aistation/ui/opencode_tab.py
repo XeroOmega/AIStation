@@ -4,15 +4,66 @@ Everything goes through `opencode-cli api` (aistation/opencode_api.py), so OpenC
 feed starts the first time the tab is opened, and reconnects by itself if it drops.
 """
 import pathlib
+import re
 import socket
 
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
-from .. import lan, mdview, nodes
+from .. import lan, mdlines, mdview, nodes, roles, sessionfile
 from .. import opencode_api as oc
+from . import spellbox
 from .common import bg, esc
 
 RECONNECT_S = 5
+
+
+COL_MIN, COL_DEFAULT, COL_MAX = 500, 900, 2400
+
+
+def md_blocks(text):
+    """[("text", str) | ("table", rows)]: runs of 2+ table lines outside ``` fences become tables (mdlines)."""
+    out, buf, tab, fence = [], [], [], False
+
+    def flush_tab():
+        rows = mdlines.table(tab) if len(tab) >= 2 else None
+        if rows:
+            if buf:
+                out.append(("text", "".join(buf)))
+                buf.clear()
+            out.append(("table", rows))
+        else:
+            buf.extend(t + "\n" for t in tab)
+        tab.clear()
+    for line in (text or "").splitlines(keepends=True):
+        bare = line.rstrip("\n")
+        if bare.lstrip().startswith("```"):
+            fence = not fence
+        if not fence and mdlines.classify(bare)["kind"] == "table":
+            tab.append(bare)
+            continue
+        if tab:
+            flush_tab()
+        buf.append(line)
+    if tab:
+        flush_tab()
+    if buf:
+        out.append(("text", "".join(buf)))
+    return out
+VIEW = [("feed_tools", "Show tool calls"), ("feed_notes", "Show status notes"), ("feed_compact", "Compact spacing")]
+VIEW_DEFAULT = {"feed_tools": True, "feed_notes": True, "feed_compact": False}
+SPACING = {"youhead": (16, 6), "ai": (4, 1), "tool": (3, 0), "h1": (10, 4), "h2": (8, 3), "h3": (6, 2)}
+FOLLOW = {"code": 0, "codelang": 0, "codehead": 0, "codeend": 0, "you": 0, "youhead": 0}   # boxes flush with
+# the text column; the space INSIDE a box is the tags' "indent" (the first line of each paragraph; every code
+# line is its own paragraph): a tag's background starts at its margin, so a margin can't pad
+BULLET = re.compile(r"(^|\n)([ \t]*)[-*+] (?=\S)")
+
+
+def side_margin(width, col):
+    """Left / right margin that centres a text column of `col` px in `width` px (at least 8; col >= COL_MAX:
+    the full width)."""
+    if col >= COL_MAX or width <= col:
+        return 8
+    return max(8, (width - col) // 2)
 
 
 class OpenCodeTab:
@@ -47,7 +98,32 @@ class OpenCodeTab:
         self.stop_btn = Gtk.Button(label="Stop", tooltip_text="Interrupt what this session is doing")
         self.stop_btn.add_css_class("destructive-action")
         self.stop_btn.connect("clicked", lambda *_: self._interrupt())
-        for w in (self.machine, self.session, refresh, self.stop_btn):
+        # the column width (2027-01-01: centred like OpenCode's, widenable for long lines; saved)
+        self.col_width = int(roles.setting("feed_width", COL_DEFAULT) or COL_DEFAULT)
+        wscale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, COL_MIN, COL_MAX, 50)
+        wscale.set_value(self.col_width)
+        wscale.set_size_request(220, -1)
+        wscale.add_mark(COL_MAX, Gtk.PositionType.BOTTOM, "full")
+        wscale.connect("value-changed", self._width_changed)
+        wpop = Gtk.Popover(child=wscale)
+        width_btn = Gtk.MenuButton(icon_name="zoom-fit-best-symbolic", popover=wpop,
+                                   tooltip_text="Text column width (right end: the full width)")
+        export = Gtk.Button(icon_name="document-save-as-symbolic",
+                            tooltip_text="Export this session (a portable AIStation session file + a Markdown copy)")
+        export.connect("clicked", lambda *_: self._export())
+        # view switches (2027-01-01, the display-toggles TODO, like OpenCode's): saved; they change the styles, so what
+        # is already shown follows at once
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_top=6, margin_bottom=6,
+                       margin_start=6, margin_end=6)
+        self.view_checks = {}
+        for key, label in VIEW:
+            cb = Gtk.CheckButton(label=label, active=bool(roles.setting(key, VIEW_DEFAULT[key])))
+            cb.connect("toggled", lambda b, k=key: self._view_changed(k, b.get_active()))
+            vbox.append(cb)
+            self.view_checks[key] = cb
+        view_btn = Gtk.MenuButton(icon_name="view-more-symbolic", popover=Gtk.Popover(child=vbox),
+                                  tooltip_text="What the conversation shows")
+        for w in (self.machine, self.session, refresh, width_btn, view_btn, export, self.stop_btn):
             bar.append(w)
         self.state = Gtk.Label(xalign=0, wrap=True)
         self.state.add_css_class("dim-label")
@@ -58,13 +134,22 @@ class OpenCodeTab:
         self.feed = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR,
                                  left_margin=8, right_margin=8, top_margin=6, bottom_margin=6)
         buf = self.feed.get_buffer()
-        buf.create_tag("you", weight=700, pixels_above_lines=10)
-        buf.create_tag("ai", pixels_above_lines=6)
+        # the look (2027-01-01, closer to OpenCode's): your messages in a tinted box, less empty space, a little
+        # air inside wrapped lines; margins of tags that have them follow the column (FOLLOW, set in _centre)
+        buf.create_tag("you", paragraph_background="rgba(53,132,228,0.13)", pixels_above_lines=2,
+                       pixels_below_lines=8, indent=12)
+        buf.create_tag("youhead", paragraph_background="rgba(53,132,228,0.13)", foreground="#8fb8ea", scale=0.8,
+                       weight=700, pixels_above_lines=16, indent=12)
+        buf.create_tag("ai", pixels_above_lines=4, pixels_inside_wrap=2)
         # Markdown from mdview (2027-01-01: the raw ```sh / ** were shown as characters)
-        buf.create_tag("code", family="monospace", paragraph_background="rgba(127,127,127,0.16)",
-                       left_margin=18, right_margin=8)
-        buf.create_tag("codelang", foreground="#8a8a8a", scale=0.8, left_margin=18,
-                       paragraph_background="rgba(127,127,127,0.16)")
+        # a tag's margin REPLACES the view's (2027-01-01: the boxes ignored the centred column): _centre sets these
+        buf.create_tag("code", family="monospace", paragraph_background="rgba(127,127,127,0.16)", indent=14,
+                       right_margin=8)
+        buf.create_tag("codelang", foreground="#8a8a8a", scale=0.8, paragraph_background="rgba(127,127,127,0.16)",
+                       pixels_above_lines=8)
+        buf.create_tag("codehead", justification=Gtk.Justification.RIGHT,
+                       paragraph_background="rgba(127,127,127,0.16)", pixels_above_lines=2)
+        buf.create_tag("codeend", paragraph_background="rgba(127,127,127,0.16)", scale=0.5, pixels_below_lines=6)
         buf.create_tag("icode", family="monospace", background="rgba(127,127,127,0.22)")
         buf.create_tag("bold", weight=700)
         buf.create_tag("italic", style=Pango.Style.ITALIC)
@@ -72,17 +157,28 @@ class OpenCodeTab:
         buf.create_tag("h2", weight=700, scale=1.2, pixels_above_lines=8)
         buf.create_tag("h3", weight=700, scale=1.05, pixels_above_lines=6)
         buf.create_tag("link", foreground="#3584e4", underline=Pango.Underline.SINGLE)
-        self.text_mark = buf.create_mark("text", buf.get_end_iter(), True)   # where the streaming AI text begins
-        buf.create_tag("tool", foreground="#8a8a8a", pixels_above_lines=2)
+        self.text_mark = buf.create_mark("text", buf.get_end_iter(), True)
+        self.tool_n = 0                                 # collapsible tool lines: tags th<n> (title) / tb<n> (details)
+        click = Gtk.GestureClick()
+        click.connect("released", self._feed_clicked)
+        self.feed.add_controller(click)   # where the streaming AI text begins
+        buf.create_tag("tool", foreground="#8a8a8a", scale=0.9, pixels_above_lines=3)
         buf.create_tag("ask", foreground="#c97a00", weight=700, pixels_above_lines=6)
         buf.create_tag("note", foreground="#8a8a8a", style=Pango.Style.ITALIC)
+        buf.create_tag("table", family="monospace")
+        self._apply_view()
         self.end_mark = buf.create_mark("end", buf.get_end_iter(), False)
         scroll = Gtk.ScrolledWindow(child=self.feed, vexpand=True)
         scroll.add_css_class("card")
+        self._last_w = None
+        self.margin = 8
+        self.hangs = {}
+        self.feed.add_tick_callback(self._centre)       # margins follow the window's width
 
         prow = Gtk.Box(spacing=6)
         self.prompt = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD_CHAR, hexpand=True, top_margin=6, bottom_margin=6,
                                    left_margin=6, right_margin=6, accepts_tab=False)
+        self.spell = spellbox.SpellBox(self.prompt)       # 2027-01-01: underlines + right-click suggestions
         pscroll = Gtk.ScrolledWindow(child=self.prompt, hexpand=True, min_content_height=64, max_content_height=160,
                                      propagate_natural_height=True)
         pscroll.add_css_class("card")
@@ -304,15 +400,14 @@ class OpenCodeTab:
             buf.set_text("")
             self._end_text()
             for m in msgs:
-                for who, text in oc.message_lines(m):
+                for who, text, detail in oc.message_items(m):
                     if who == "you":
-                        self._append("\n\nYou: ", "you")
-                        self._append(text, "you")
+                        self._append_you(text)
                     elif who == "ai":
                         self._append("\n", "ai")
                         self._append_md(text)
                     else:
-                        self._append("\n" + text, "tool")
+                        self._append_tool(text, detail)
             self._note("(live from here)")
         bg(lambda: c.messages(sid), ok, lambda e: self._note(f"couldn't read the messages: {e}"))
 
@@ -520,13 +615,192 @@ class OpenCodeTab:
                                     lambda _r: self.win.toast("Interrupted"), self.win.error), destructive=True)
 
     # ---------- the feed text ----------
-    def _append_md(self, text):
-        """An AI text, formatted (mdview): each piece with "ai" + its own tags."""
+    def _export(self):
+        sid, c = self.sid, self.client
+        if not (sid and c):
+            self.win.toast("Pick a session first")
+            return
+        title = self.titles.get(sid, "session")
+        folder = pathlib.Path(self.win.ask_folder()) / "sessions"
+
+        def work():
+            data = sessionfile.from_opencode(c.all_messages(sid), title, sid)
+            return sessionfile.save(data, folder)
+        bg(work, lambda paths: self.win.toast(f"Exported to {paths[1]}"),
+           lambda e: self.win.toast(f"Couldn't export: {e}"))
+
+    def _view(self, key):
+        cb = getattr(self, "view_checks", {}).get(key)
+        return cb.get_active() if cb is not None else VIEW_DEFAULT[key]
+
+    def _view_changed(self, key, on):
+        roles.set_setting(key, on)
+        self._apply_view()
+
+    def _apply_view(self):
+        table = self.feed.get_buffer().get_tag_table()
+        tools, notes, compact = self._view("feed_tools"), self._view("feed_notes"), self._view("feed_compact")
+        table.lookup("tool").props.invisible = not tools
+        for n in range(1, self.tool_n + 1):              # hidden tool lines take their opened details along
+            t = table.lookup(f"tb{n}")
+            if t is not None and not tools:
+                t.props.invisible = True
+        table.lookup("note").props.invisible = not notes
+        for name, (normal, tight) in SPACING.items():
+            table.lookup(name).props.pixels_above_lines = tight if compact else normal
+
+    def _width_changed(self, scale):
+        self.col_width = int(scale.get_value())
+        roles.set_setting("feed_width", self.col_width)
+        self._last_w = None
+
+    def _centre(self, widget, _clock):
+        w = widget.get_width()
+        if w != self._last_w:
+            self._last_w = w
+            m = side_margin(w, self.col_width)
+            widget.set_left_margin(m)
+            widget.set_right_margin(m)
+            self.margin = m
+            table = widget.get_buffer().get_tag_table()
+            for name, inner in FOLLOW.items():
+                t = table.lookup(name)
+                t.props.left_margin = m + inner
+                t.props.right_margin = m
+            for name, w in self.hangs.items():            # the lists' hanging indents
+                t = table.lookup(name)
+                t.props.left_margin = m + w
+                t.props.right_margin = m
+            for n in range(1, self.tool_n + 1):          # the tool details
+                t = table.lookup(f"tb{n}")
+                if t is not None:
+                    t.props.left_margin = m + 24
+                    t.props.right_margin = m
+        return True
+
+    def _append_you(self, text):
+        """One of your messages: a tinted box with a small "You" line on top."""
+        self._end_text()
         buf = self.feed.get_buffer()
-        for piece, tags in mdview.spans(text):
-            buf.insert_with_tags_by_name(buf.get_end_iter(), piece, "ai", *tags)
+        buf.insert_with_tags_by_name(buf.get_end_iter(), "\nYou\n", "youhead")
+        buf.insert_with_tags_by_name(buf.get_end_iter(), text.rstrip("\n"), "you")
         buf.move_mark(self.end_mark, buf.get_end_iter())
         self.feed.scroll_mark_onscreen(self.end_mark)
+
+    def _append_md(self, text):
+        """An AI text, formatted: tables as aligned columns (mdlines), the rest through mdview, then the list lines
+        get hanging indents."""
+        for kind, part in md_blocks(text):
+            if kind == "table":
+                self._append_table(part)
+            else:
+                self._append_md_text(part)
+        buf = self.feed.get_buffer()
+        buf.move_mark(self.end_mark, buf.get_end_iter())
+        self.feed.scroll_mark_onscreen(self.end_mark)
+
+    def _append_table(self, rows):
+        buf = self.feed.get_buffer()
+        ws = mdlines.widths(rows)
+        for r, row in enumerate(rows):
+            cells = [(row[i] if i < len(row) else "").ljust(w) for i, w in enumerate(ws)]
+            buf.insert_with_tags_by_name(buf.get_end_iter(), "  │  ".join(cells).rstrip() + "\n", "ai", "table",
+                                         *(["bold"] if r == 0 else []))
+
+    def _hang(self, start_offset):
+        """Hanging indents for the list lines from start_offset on: wrapped lines line up with the text, not the
+        bullet (card 20). One tag per prefix width; its margins follow the column (_centre)."""
+        buf = self.feed.get_buffer()
+        code = buf.get_tag_table().lookup("code")
+        line = buf.get_iter_at_offset(start_offset).get_line()
+        for n in range(line, buf.get_line_count()):
+            ok, it = buf.get_iter_at_line(n)
+            if not ok or it.has_tag(code):
+                continue
+            end = it.copy()
+            if not end.ends_line():
+                end.forward_to_line_end()
+            raw = buf.get_text(it, end, False)
+            c = mdlines.classify(raw.replace("• ", "- ", 1))
+            if c["kind"] not in ("bullet", "number", "task") or not c["body"]:
+                continue
+            prefix = raw[:len(raw) - len(c["body"])]
+            w = self.feed.create_pango_layout(prefix).get_pixel_size()[0]
+            name = f"hang{w}"
+            if buf.get_tag_table().lookup(name) is None:
+                buf.create_tag(name, left_margin=self.margin + w, indent=-w, right_margin=self.margin)
+                self.hangs[name] = w
+            buf.apply_tag_by_name(name, it, end)
+
+    def _append_md_text(self, text):
+        """An AI text through mdview: each piece with "ai" + its own tags."""
+        buf = self.feed.get_buffer()
+        start = buf.get_end_iter().get_offset()
+        pieces = mdview.spans(text)
+        for i, (piece, tags) in enumerate(pieces):
+            if tags == ["codelang"]:
+                continue                                 # shown in the box's top line, left of Copy
+            if tags == ["code"]:
+                lang = pieces[i - 1][0].strip() if i and pieces[i - 1][1] == ["codelang"] else ""
+                self._copy_button(piece, lang)
+                buf.insert_with_tags_by_name(buf.get_end_iter(), piece, "ai", "code")
+                buf.insert_with_tags_by_name(buf.get_end_iter(), "\n", "ai", "codeend")
+                continue
+            if not tags:
+                piece = BULLET.sub(lambda m: m.group(1) + m.group(2) + "• ", piece)   # "- x" -> "• x" (card 20: indents)
+            buf.insert_with_tags_by_name(buf.get_end_iter(), piece, "ai", *tags)
+        self._hang(start)
+
+    def _append_tool(self, title, detail):
+        """A grey tool line; with details, a click on it shows / hides them (like OpenCode)."""
+        if not detail:
+            self._append("\n" + title, "tool")
+            return
+        self.tool_n += 1
+        buf = self.feed.get_buffer()
+        buf.create_tag(f"th{self.tool_n}")
+        m = self.margin
+        buf.create_tag(f"tb{self.tool_n}", invisible=True, family="monospace", foreground="#8a8a8a",
+                       left_margin=m + 24, right_margin=m)         # follows the column (_centre), not fixed
+        self._append("\n", "tool")
+        buf.insert_with_tags_by_name(buf.get_end_iter(), title, "tool", f"th{self.tool_n}")
+        buf.insert_with_tags_by_name(buf.get_end_iter(), "\n" + detail, f"tb{self.tool_n}")
+        buf.move_mark(self.end_mark, buf.get_end_iter())
+
+    def _feed_clicked(self, gesture, n, x, y):
+        bx, by = self.feed.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
+        ok, it = self.feed.get_iter_at_location(bx, by)
+        if not ok:
+            return
+        for t in it.get_tags():
+            name = t.props.name or ""
+            if name.startswith("th"):
+                body = self.feed.get_buffer().get_tag_table().lookup("tb" + name[2:])
+                if body is not None:
+                    body.props.invisible = not body.props.invisible
+                return
+
+    def _copy_button(self, code, lang=""):
+        """The box's top line: a small Copy button at its right (a child anchor in the text)."""
+        buf = self.feed.get_buffer()
+        start = buf.get_end_iter().get_offset()
+        anchor = buf.create_child_anchor(buf.get_end_iter())
+        btn = Gtk.Button(label="Copy", tooltip_text="Copy this code")
+        btn.add_css_class("flat")
+        btn.add_css_class("caption")
+        head = Gtk.Box(spacing=8)
+        if lang:
+            head.append(Gtk.Label(label=lang, css_classes=["dim-label", "caption"], valign=Gtk.Align.CENTER))
+        head.append(btn)
+
+        def copy(_b):
+            self.feed.get_clipboard().set(code.rstrip("\n"))
+            btn.set_label("Copied")
+            GLib.timeout_add(1500, lambda: (btn.set_label("Copy"), False)[1])
+        btn.connect("clicked", copy)
+        self.feed.add_child_at_anchor(head, anchor)
+        buf.insert(buf.get_end_iter(), "\n")
+        buf.apply_tag_by_name("codehead", buf.get_iter_at_offset(start), buf.get_end_iter())
 
     def _end_text(self):
         """The streamed AI text is complete: replace its plain text with the formatted one."""

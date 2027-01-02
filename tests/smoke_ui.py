@@ -215,9 +215,112 @@ def main():
                 it = buf.get_end_iter(); it.backward_chars(3)
                 if "icode" not in [t.props.name for t in it.get_tags()]:
                     errors.append("the inline code has no icode tag")
+                table = ot.feed.get_buffer().get_tag_table()        # the view switches change the styles
+                ot.view_checks["feed_tools"].set_active(False)
+                ot.view_checks["feed_compact"].set_active(True)
+                if not table.lookup("tool").props.invisible or table.lookup("ai").props.pixels_above_lines != 1:
+                    errors.append("the view switches don't change the feed")
+                ot.view_checks["feed_tools"].set_active(True)
+                ot.view_checks["feed_compact"].set_active(False)
+                if table.lookup("tool").props.invisible:
+                    errors.append("tool calls don't come back")
+                ot._append_md("Lists and a table:\n- a long bullet " + "that wraps onto the next line " * 6 +
+                              "\n  - a nested one\n1. first\n\n| Card | Tests |\n|---|---|\n| cardcheck | 10 |\n"
+                              "| mdlines | 13 |\nafter the table\n")
+                buf_ = ot.feed.get_buffer()
+                txt_ = buf_.get_text(buf_.get_start_iter(), buf_.get_end_iter(), False)
+                if "cardcheck  │  10" not in txt_ or "|---|" in txt_:
+                    errors.append("the table isn't shown in columns")
+                if not ot.hangs:
+                    errors.append("the list lines got no hanging indent")
+                sb = w.sidebar                                      # the tabs' sidebar
+                sb.rows[w.tabs.index(w.tabs_by_key("jobs"))].activate()
+                if len(sb.rows) != len(w.tabs):
+                    errors.append("the sidebar doesn't list every tab")
+                sb.set_hidden(True)
+                if sb.column.get_visible() or not sb.tab.get_visible():
+                    errors.append("hiding the sidebar doesn't leave only the little tab")
+                sb.set_hidden(False)
+                if not sb.column.get_visible():
+                    errors.append("the little tab doesn't bring the sidebar back")
+                w.stack.set_visible_child_name("opencode")
+                if sb.list.get_selected_row() is not sb.rows[w.tabs.index(w.tabs_by_key("opencode"))]:
+                    errors.append("the sidebar doesn't follow the shown tab")
+                shot = os.environ.get("SMOKE_SHOT")             # a picture of the feed, for a look by eye
+                if shot:
+                    ot._append_md("- a long bullet " + "that wraps onto the next line " * 8 + "\n  - nested\n"
+                                  "| Card | Tests |\n|---|---|\n| cardcheck | 10 |\n| mdlines | 13 |\n")
+                    ot._append_md("\nSome text with a **bold** word and `inline code`. Run this:\n"
+                                  "```sh\ncd ~/dev/AIStation\ngit status --short\n```\nAnd then the rest.\n")
+                    import time as _t
+                    ctx, until = GLib.MainContext.default(), _t.time() + 1.5
+                    while _t.time() < until:                   # let it lay out and draw
+                        ctx.iteration(False)
+                    ot.col_width, ot._last_w = 500, None            # a narrow column: margins show
+                    for i in range(60):                              # a long conversation to scroll
+                        ot._append_you(f"question {i}")
+                        ot._append("\n", "ai")
+                        ot._append_md(f"Answer {i} with `code` and a list:\n- one\n- two\n```py\nx = {i}\n```\n")
+                        ot._append_tool(f"▸ shell: ls {i}", f"command: ls {i}\n──\nout")
+                    for n_ in range(1, ot.tool_n + 1, 7):            # some tool details open
+                        tb = ot.feed.get_buffer().get_tag_table().lookup(f"tb{n_}")
+                        if tb is not None:
+                            tb.props.invisible = False
+                    adj = ot.feed.get_parent().get_vadjustment() if hasattr(ot.feed.get_parent(), "get_vadjustment") else None
+                    for k, frac in enumerate((0.0, 0.35, 0.7, 1.0)):
+                        until = _t.time() + 0.8
+                        while _t.time() < until:
+                            ctx.iteration(False)
+                        if adj:
+                            adj.set_value(adj.get_lower() + frac * (adj.get_upper() - adj.get_page_size() - adj.get_lower()))
+                        until = _t.time() + 0.8
+                        while _t.time() < until:
+                            ctx.iteration(False)
+                        _snap(ot.feed.get_parent(), shot.replace(".png", f"-{k}.png"))
+                    for look_ in ("full", "icons", "hidden"):                   # the sidebar's three looks
+                        roles.set_setting("nav", "icons" if look_ == "icons" else "full")
+                        w.sidebar.set_hidden(look_ == "hidden")
+                        until = _t.time() + 0.8
+                        while _t.time() < until:
+                            ctx.iteration(False)
+                        _snap(w.faces, shot.replace(".png", f"-nav-{look_}.png"))
+                    w.sidebar.set_hidden(False)
+                if not ot.feed.get_buffer().get_char_count() or not any(
+                        type(c).__name__ == "Button" and c.get_label() == "Copy" for c in _children(ot.feed)):
+                    errors.append("no Copy button on the code block")
+                from aistation import spell as _sp                 # spellcheck (2027-01-01)
+                from aistation.ui import spellbox as _sb
+                if _sp.available().get("en_US"):
+                    _sb._spellers["en_US"] = _sp.Speller("en_US")
+                    pb = ot.prompt.get_buffer()
+                    pb.set_text("teh wrod is here")
+                    ot.spell.recheck()
+                    it0 = pb.get_start_iter()
+                    if not it0.has_tag(ot.spell.tag):
+                        errors.append("spellcheck: 'teh' isn't underlined")
+                    it1 = pb.get_iter_at_offset(10)
+                    if it1.has_tag(ot.spell.tag):
+                        errors.append("spellcheck: 'is' is underlined")
+                    pb.set_text("")
+                from aistation.ui import opencode_tab as _ot         # the centred column (2027-01-01)
+                for w_, c_, want in ((1400, 900, 250), (800, 900, 8), (3000, _ot.COL_MAX, 8), (920, 900, 10)):
+                    if _ot.side_margin(w_, c_) != want:
+                        errors.append(f"side_margin({w_}, {c_}) = {_ot.side_margin(w_, c_)}, not {want}")
+                ot._append_tool("▸ shell: ls", "command: ls\n──\nout")
+                body = buf.get_tag_table().lookup(f"tb{ot.tool_n}")
+                if body is None or not body.props.invisible:
+                    errors.append("the tool details aren't hidden at first")
             elif n == 16:
                 w.set_face("simple")
                 sp = w.simple
+                for where in ("left", "off", "right"):            # the session pane (2027-01-01)
+                    sp.place(where)
+                    kids = [sp.paned.get_start_child(), sp.paned.get_end_child()]
+                    want = {"left": [sp.pane.widget, sp.page], "off": [sp.page, None],
+                            "right": [sp.page, sp.pane.widget]}[where]
+                    if kids != want:
+                        errors.append(f"session pane '{where}': wrong layout")
+                sp.pane.reload()
                 sp.entry.set_text("clean my audiobook take")
                 if [r.get_title() for r in sp.input_rows] != ["Audio file"]:
                     errors.append(f"a take didn't ask for its audio file: {[r.get_title() for r in sp.input_rows]}")
@@ -266,6 +369,8 @@ def main():
 
     def activate(a):
         state["win"] = window.Window(a)
+        if os.environ.get("SMOKE_SHOT"):                       # pictures: as wide as a real screen
+            state["win"].set_default_size(1900, 900)
         state["win"].present()
         GLib.timeout_add(1500, step, 1)
     app.connect("activate", activate)
@@ -279,6 +384,30 @@ def main():
           f"Simple page asked a selftest (direct mode) and listed {state.get('asked')}; face swap remembered; "
           f"no exceptions")
     return 0
+
+
+def _snap(widget, path):
+    from gi.repository import Gtk as _G
+    pt = _G.WidgetPaintable.new(widget)
+    w, h = widget.get_width(), widget.get_height()
+    snap = _G.Snapshot()
+    pt.snapshot(snap, w, h)
+    node = snap.to_node()
+    if node is None:
+        print("snap: nothing drawn")
+        return False
+    tex = widget.get_native().get_renderer().render_texture(node, None)
+    tex.save_to_png(path)
+    print(f"snap: {path} {w}x{h}")
+    return True
+
+
+def _children(w):
+    c = w.get_first_child()
+    while c is not None:
+        yield c
+        yield from _children(c)
+        c = c.get_next_sibling()
 
 
 def _feed(tab):

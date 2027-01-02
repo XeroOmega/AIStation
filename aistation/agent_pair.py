@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import Callable, List, Dict, Any
 
-from . import agent, pair_loop, diffcheck, reviewcheck
+from . import agent, cardcheck, pair_loop, diffcheck, reviewcheck
 
 
 def latest_diff(project: str, agent_name: str) -> str:
@@ -124,8 +124,21 @@ def run(
                 "approve": False,
                 "findings": [f"the debugger's run stopped: {r.get('stopped')}"],
             }
-        return reviewcheck.apply(pair_loop.parse_review(r.get("answer") or ""), code, diff=True)
+        return grounded(pair_loop.parse_review(r.get("answer") or ""), code, card)
 
     res = pair_loop.run_pair(card, coder, debugger, check, max_rounds, log)
     res["diff"] = res["code"]
     return res
+
+
+def grounded(review, code, card):
+    """A review with its ungrounded findings dropped: each must quote the code (reviewcheck), and one that says what
+    the card requires must also quote the card (cardcheck, 2027-01-01, card 18). A CHANGES with nothing left standing
+    is no rejection (approve, "unproven"), as in reviewcheck.apply."""
+    out = reviewcheck.apply(review, code, diff=True)
+    c = cardcheck.check(out["findings"], card)
+    out["findings"], out["dropped"] = c["kept"], out["dropped"] + c["dropped"]
+    if review.get("verdict") == "CHANGES" and not c["kept"]:
+        out["approve"], out["unproven"] = True, True
+    return out
+

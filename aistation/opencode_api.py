@@ -149,6 +149,28 @@ class OpenCode:
             data = list(reversed(data))                # no times: trust order=desc
         return data[-limit:]
 
+    PAGE = 200                                          # the server refuses a larger limit (checked 2027-01-01)
+
+    def all_messages(self, sid, max_pages=100):
+        """EVERY message of the session, oldest first (paged: the server's cursor with the limit, no order: the
+        cursor carries it). For export."""
+        seen, data, params = set(), [], {"limit": self.PAGE, "order": "desc"}
+        for _ in range(max_pages):
+            r = self.call("get", f"/api/session/{sid}/message", params=params)
+            page = (r or {}).get("data", []) if isinstance(r, dict) else []
+            new = [m for m in page if m.get("id") not in seen]
+            if not new:
+                break
+            seen.update(m.get("id") for m in new)
+            data += new
+            nxt = ((r or {}).get("cursor") or {}).get("next")
+            if not nxt or len(page) < self.PAGE:
+                break
+            params = {"cursor": nxt, "limit": self.PAGE}
+        if any(_time(m, "created") for m in data):
+            return sorted(data, key=lambda m: _time(m, "created"))
+        return list(reversed(data))
+
     def pending(self, sid):
         """The session's approval requests waiting for an answer (per session: the server-wide list is per folder)."""
         r = self.call("get", f"/api/session/{sid}/permission")
@@ -337,6 +359,57 @@ def form_answer(fields, values):
         except (TypeError, ValueError):
             problems.append(f"{title} must be a {'whole ' if kind == 'integer' else ''}number")
     return answer, problems
+
+
+TOOL_DETAIL_MAX = 4000
+
+
+def tool_title(part):
+    """"▸ shell: <first line of its command>" for a stored tool part (the first text argument)."""
+    name = part.get("name", "tool")
+    inp = (part.get("state") or {}).get("input") or {}
+    first = next((v for k, v in inp.items() if isinstance(v, str) and v.strip() and k != "description"), "")
+    first = first.strip().split("\n", 1)[0]
+    return f"▸ {name}: {first[:100]}{'…' if len(first) > 100 else ''}" if first else f"▸ {name}"
+
+
+def tool_detail(part):
+    """The tool's input and output as text (cut at TOOL_DETAIL_MAX), for the collapsible line."""
+    st = part.get("state") or {}
+    inp = st.get("input") or {}
+    lines = [f"{k}: {v}" for k, v in inp.items() if isinstance(v, (str, int, float, bool))]
+    out = "".join(c.get("text", "") for c in (st.get("content") or []) if isinstance(c, dict))
+    text = "\n".join(lines) + ("\n──\n" + out if out else "")
+    return text if len(text) <= TOOL_DETAIL_MAX else text[:TOOL_DETAIL_MAX] + f"\n… ({len(text) - TOOL_DETAIL_MAX} more characters)"
+
+
+def message_items(msg):
+    """Like message_lines, with a third item: a tool's details (None for other lines)."""
+    if msg.get("type") == "assistant":
+        out = []
+        for c in msg.get("content") or []:
+            if c.get("type") == "text" and c.get("text"):
+                out.append(("ai", c["text"], None))
+            elif c.get("type") == "tool":
+                out.append(("tool", tool_title(c), tool_detail(c) or None))
+        if msg.get("error"):
+            out.append(("tool", f"✗ {(msg['error'] or {}).get('message', '')}", None))
+        return out
+    return [(w, t, None) for w, t in message_lines(msg)]
+
+
+def results(msgs, n=8):
+    """The simple view's "results": for every assistant message, its LAST text part (the answer at the end of the
+    turn, no tool calls); the last n of them, oldest first."""
+    out = []
+    for m in msgs or []:
+        if not isinstance(m, dict) or m.get("type") != "assistant":
+            continue
+        texts = [c.get("text") for c in m.get("content") or [] if isinstance(c, dict) and c.get("type") == "text"
+                 and (c.get("text") or "").strip()]
+        if texts:
+            out.append(texts[-1])
+    return out[-n:] if n else out
 
 
 def message_lines(msg):
